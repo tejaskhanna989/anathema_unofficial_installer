@@ -145,6 +145,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.step = 0
         self.image_path = str(Path.home() / 'anathema-macos27-installer.img')
         self.animate_id = None
+        self.github_status = 'unknown'  # unknown | checking | missing | logged_out | logged_in
 
         self.toast = Adw.ToastOverlay()
         self.set_content(self.toast)
@@ -311,6 +312,28 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.full_row.set_active(True)
         g3.add(self.full_row)
         box.append(g3)
+        g4 = Adw.PreferencesGroup(title='GitHub setup (optional, for anyone)')
+        self.github_row = Adw.ActionRow(title='GitHub CLI (gh)', subtitle='Not checked yet. Use this to run the installer CI on your own GitHub fork.')
+        bgh = Gtk.Button(label='Check', valign=Gtk.Align.CENTER)
+        bgh.connect('clicked', lambda *_: self.check_github())
+        self.github_row.add_suffix(bgh)
+        self.github_row.set_activatable_widget(bgh)
+        g4.add(self.github_row)
+        self.github_setup_row = Adw.ActionRow(title='First time? Set up GitHub', subtitle='Opens a terminal, installs gh if needed, then starts GitHub login.')
+        bsetup = Gtk.Button(label='Set up', valign=Gtk.Align.CENTER)
+        bsetup.connect('clicked', lambda *_: self.setup_github())
+        self.github_setup_row.add_suffix(bsetup)
+        self.github_setup_row.set_activatable_widget(bsetup)
+        g4.add(self.github_setup_row)
+        self.github_ci_row = Adw.ActionRow(title='Run Linux installer CI', subtitle='Needs GitHub login. Runs the Linux installer workflow on your fork.')
+        bci = Gtk.Button(label='Run CI', valign=Gtk.Align.CENTER)
+        bci.set_sensitive(False)
+        bci.connect('clicked', lambda *_: self.run_github_ci())
+        self.github_ci_row.add_suffix(bci)
+        self.github_ci_row.set_activatable_widget(bci)
+        self.github_ci_button = bci
+        g4.add(self.github_ci_row)
+        box.append(g4)
         self.stack.add_named(sc, 's1')
 
         # s2 USB disk
@@ -436,6 +459,124 @@ class InstallerWindow(Adw.ApplicationWindow):
             subprocess.Popen([term, '--', 'bash', '-lc', cmd])
         else:
             subprocess.Popen([term, '-e', 'bash', '-lc', cmd])
+
+    def open_terminal_command(self, cmd, intro):
+        self.log(intro)
+        self.log(cmd)
+        term = shutil.which('x-terminal-emulator') or shutil.which('gnome-terminal') or shutil.which('konsole') or shutil.which('xfce4-terminal') or shutil.which('xterm')
+        if not term:
+            self.toastm('No terminal found. Run the commands shown in the log manually.')
+            return False
+        if 'gnome-terminal' in term:
+            subprocess.Popen([term, '--', 'bash', '-lc', cmd])
+        else:
+            subprocess.Popen([term, '-e', 'bash', '-lc', cmd])
+        return True
+
+    def update_github_ui(self, detail=''):
+        if self.github_status == 'checking':
+            text = 'Checking GitHub CLI…'
+        elif self.github_status == 'missing':
+            text = 'GitHub CLI is not installed. Click “Set up” and follow the terminal.'
+        elif self.github_status == 'logged_out':
+            text = 'GitHub CLI is installed, but you are not logged in. Click “Set up”.'
+        elif self.github_status == 'logged_in':
+            text = 'GitHub is logged in. You can run the Linux installer CI.'
+        else:
+            text = 'Not checked yet. Use this to run the installer CI on your own GitHub fork.'
+        if detail:
+            text = text + ' ' + detail
+        self.github_row.set_subtitle(text)
+        self.github_ci_button.set_sensitive(self.github_status == 'logged_in')
+
+    def check_github(self):
+        if self.github_status == 'checking':
+            return
+        self.github_status = 'checking'
+        self.update_github_ui()
+
+        def work():
+            gh = shutil.which('gh')
+            if not gh:
+                self.queue.put(('github', 'missing', ''))
+                return
+            try:
+                r = subprocess.run([gh, 'auth', 'status'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+                out = (r.stdout or '').strip()
+                detail = ''
+                for line in out.splitlines():
+                    if 'Logged in to' in line or 'account' in line.lower():
+                        detail = line.strip()
+                        break
+                status = 'logged_in' if r.returncode == 0 else 'logged_out'
+                self.queue.put(('github', status, detail))
+            except Exception as e:
+                self.queue.put(('github', 'logged_out', f'Check failed: {e}'))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def setup_github(self):
+        gh = shutil.which('gh')
+        parts = ["echo 'GitHub setup: follow the prompts in this terminal.'"]
+        if not gh:
+            if shutil.which('apt-get'):
+                parts.append('sudo apt-get update && sudo apt-get install -y gh')
+            elif shutil.which('dnf'):
+                parts.append('sudo dnf install -y gh')
+            elif shutil.which('pacman'):
+                parts.append('sudo pacman -S --needed gh')
+            elif shutil.which('zypper'):
+                parts.append('sudo zypper install -y gh')
+            else:
+                parts.append("echo 'Install GitHub CLI from https://cli.github.com/ for your distribution, then run: gh auth login'")
+        parts.append('gh auth login')
+        parts.append('gh auth status')
+        parts.append('bash')
+        cmd = ' && '.join(parts)
+        if self.open_terminal_command(cmd, 'Opening terminal to set up GitHub CLI (gh) and log in:'):
+            self.toastm('In the terminal: install if asked, then log in to GitHub. Afterwards click Check here.')
+            self.log('After login finishes, return here and click “Check”, then “Run CI”.')
+
+    def detect_github_repo(self):
+        try:
+            r = subprocess.run(['git', '-C', str(REPO), 'remote', 'get-url', 'origin'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5)
+            url = (r.stdout or '').strip()
+            m = re.search(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?$', url)
+            if m:
+                return f"{m.group(1)}/{m.group(2)}"
+        except Exception:
+            pass
+        return None
+
+    def run_github_ci(self):
+        if self.github_status != 'logged_in':
+            self.toastm('GitHub is not logged in yet. Click “Set up”, then “Check”.')
+            self.check_github()
+            return
+        repo = self.detect_github_repo()
+        if not repo:
+            self.toastm('Could not detect your GitHub fork from git remote “origin”.')
+            self.log('Run this from your fork clone: gh workflow run linux-installer.yml --ref main')
+            self.log('Then watch it at: https://github.com/<OWNER>/<REPO>/actions/workflows/linux-installer.yml')
+            return
+        gh = shutil.which('gh') or 'gh'
+        cmd = [gh, 'workflow', 'run', 'linux-installer.yml', '--ref', 'main', '--repo', repo]
+        self.log('Starting Linux installer CI on GitHub: ' + ' '.join(cmd))
+        self.toastm('Starting CI on GitHub…')
+
+        def work():
+            try:
+                p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+                for line in p.stdout:
+                    self.queue.put(('log', line.rstrip('\n')))
+                rc = p.wait()
+                self.queue.put(('log', f'GitHub Actions: https://github.com/{repo}/actions/workflows/linux-installer.yml'))
+                self.queue.put(('toast', 'CI started. Open GitHub Actions to watch it.' if rc == 0 else f'CI command failed (exit {rc}). See the Install page log.'))
+            except Exception as e:
+                self.queue.put(('log', f'Error starting CI: {e}'))
+                self.queue.put(('toast', f'Could not start CI: {e}'))
+
+        threading.Thread(target=work, daemon=True).start()
 
     # ---------- navigation / logo animation ----------
 
@@ -756,6 +897,17 @@ class InstallerWindow(Adw.ApplicationWindow):
                     if msg.lower().startswith('wrote ') or msg.lower().startswith('write complete') or 'ready' in msg.lower():
                         self.prog.set_fraction(0.98)
                         self.prog.set_text(msg[:90])
+                elif item[0] == 'github':
+                    self.github_status = item[1]
+                    self.update_github_ui(item[2] if len(item) > 2 else '')
+                    if self.github_status == 'logged_in':
+                        self.toastm('GitHub is logged in. You can run CI.')
+                    elif self.github_status == 'missing':
+                        self.toastm('GitHub CLI is not installed. Click “Set up”.')
+                    elif self.github_status == 'logged_out':
+                        self.toastm('GitHub is not logged in. Click “Set up”.')
+                elif item[0] == 'toast':
+                    self.toastm(item[1])
                 elif item[0] == 'done':
                     rc, out = item[1], item[2]
                     self.proc = None

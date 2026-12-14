@@ -15,9 +15,33 @@ What it does:
 - Boot files: downloads the pinned Apple KDK and builds xkernel/xkc (or use manual files).
 - Checks: **≥ 100 GB free space is mandatory before setup starts**; USB must be ≥ 16 GB when you choose to write.
 - USB safety: system/mounted disks are refused; real writes require root + typing the disk name; dry run is the default.
+- GitHub setup helper (Options page): **Check** detects the GitHub CLI (`gh`) and login state. **Set up** opens a terminal that installs `gh` when missing (apt/dnf/pacman/zypper when available), then runs `gh auth login` and `gh auth status`, so a first-time user can get set up without knowing commands. **Run CI** starts the `linux-installer.yml` workflow on the detected `origin` fork and logs the GitHub Actions URL.
 - macOS userland/APFS: Apple ships no standalone userland download. Free online source for the macOS 27.3 IPSW: https://ipsw.dev/macos/27 (files hosted on Apple's CDN, e.g. `https://updates.cdn-apple.com/2026FallSeed/f235859d-6f2c-4aed-91df-c5e8e15602fd/UniversalMac_27.3_26C5056a_Restore.ipsw`). The GUI has a "Download macOS 27.3 IPSW (26C5056a)" row that fetches it into the cache folder, and an "Extract macOS userland" row that extracts the root files from the IPSW or from a `SharedSupport.dmg` (via `fetch_apple.py 26C5056a`, AGREE required).
 
 Honest limits: this creates the Anathema boot image (loader/kernel stage). A full macOS 27.3 userland/root/installer image still needs the Apple installer inputs, license acceptance, and the pipeline steps (see `docs/m27-linux.md`).
+
+## For anyone: set up GitHub and run the CI yourself
+
+You do not need to know `gh` commands. In the GUI Options page:
+
+1. Click **Check**. The app tells you whether `gh` is installed and whether you are logged in.
+2. If it is missing or you are logged out, click **Set up**. A terminal opens, installs GitHub CLI if needed, and starts GitHub login (`gh auth login`). Follow the prompts (browser login is fine).
+3. Back in the app, click **Check** again, then **Run CI**. The app detects your fork from the `origin` remote and starts `.github/workflows/linux-installer.yml` on `main`, logging the Actions URL.
+
+Your fork must contain `.github/workflows/linux-installer.yml` (it does in this repo). If the app cannot detect `origin`, run the same workflow manually:
+
+```bash
+gh workflow run linux-installer.yml --ref main --repo <OWNER>/<REPO>
+gh run watch --repo <OWNER>/<REPO>
+```
+
+Manual install/login equivalents (the GUI automates these):
+
+```bash
+sudo apt-get update && sudo apt-get install -y gh   # Debian/Ubuntu; dnf/pacman/zypper equivalents are offered in the terminal guide
+gh auth login
+gh auth status
+```
 
 ## Disk space (be honest about the numbers)
 
