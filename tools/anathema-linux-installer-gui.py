@@ -104,6 +104,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.disks = []
         self.github_status = 'unknown'  # unknown | checking | missing | logged_out | logged_in
         self.pending_flash = False
+        self.pkg_path = None
         self.flow_stage = None  # trick-flow stage: usb | userland | flash | cleanup...
         self.failed_stage = None
         self._folder_chosen = False
@@ -156,6 +157,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         bf.connect('clicked', lambda *_: self.pick_folder(self.files_row, 'Choose files folder'))
         self.files_row.add_suffix(bf)
         g.add(self.files_row)
+        self.pkg_row = Adw.ActionRow(title='macOS installer file (.pkg)', subtitle='Not selected — the app will download it when you allow.')
+        bpkg = Gtk.Button(label='Select .pkg…', valign=Gtk.Align.CENTER)
+        bpkg.connect('clicked', lambda *_: self.pick_pkg())
+        self.pkg_row.add_suffix(bpkg)
+        self.pkg_row.set_activatable_widget(bpkg)
+        g.add(self.pkg_row)
         box.append(g)
 
         # --- USB ---
@@ -254,6 +261,26 @@ class InstallerWindow(Adw.ApplicationWindow):
             except Exception:
                 pass
         dlg.select_folder(self, None, done)
+
+    def pick_pkg(self):
+        dlg = Gtk.FileDialog()
+        dlg.set_title('Select InstallAssistant.pkg')
+        filt = Gtk.FileFilter()
+        filt.add_pattern('*.pkg')
+        filt.set_name('macOS installer package (*.pkg)')
+        dlg.set_filters(Gio.ListStore.new(Gtk.FileFilter))
+        dlg.get_filters().append(filt)
+        def done(d, res):
+            try:
+                f = d.open_finish(res)
+                p = f.get_path() if f else None
+            except Exception:
+                p = None
+            if p:
+                self.pkg_path = p
+                self.pkg_row.set_subtitle(p)
+                self.log(f'Selected macOS installer file: {p}')
+        dlg.open(self, None, done)
 
     def detect_github_repo(self):
         try:
@@ -807,6 +834,11 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.ask_permission('Fetch macOS 27 installer?', f'Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n{PKG_URL}', self.fetch_pkg)
 
     def fetch_pkg(self):
+        # User-selected .pkg wins over downloading.
+        if getattr(self, 'pkg_path', None) and Path(self.pkg_path).exists():
+            self.log(f'Using selected installer file: {self.pkg_path}')
+            self.queue.put(('pkg_done', str(self.pkg_path)))
+            return
         dest = self.cache_dir() / 'InstallAssistant.pkg'
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists():
@@ -818,15 +850,26 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.prog.set_text('Downloading macOS installer…')
         def work():
             import urllib.request
-            state = {'last': -1}
-            def hook(blocks, bsize, total):
-                if total > 0:
-                    pct = int(blocks * bsize * 100 / total)
-                    if pct // 5 != state['last']:
-                        state['last'] = pct // 5
-                        self.queue.put(('log', f'download {pct}%'))
             try:
-                urllib.request.urlretrieve(PKG_URL, dest, reporthook=hook)
+                req = urllib.request.Request(PKG_URL, headers={'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36'})
+                done = 0
+                last = 0
+                with urllib.request.urlopen(req) as r, open(dest, 'wb') as f:
+                    total = int(r.headers.get('Content-Length') or 0)
+                    while True:
+                        chunk = r.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        done += len(chunk)
+                        if done - last >= 100 * 1024 * 1024:
+                            last = done
+                            if total:
+                                self.queue.put(('log', f'downloaded {human(done)} / {human(total)} ({done * 100 // total}%)'))
+                                self.queue.put(('prog', done / total))
+                            else:
+                                self.queue.put(('log', f'downloaded {human(done)}…'))
+                self.queue.put(('log', f'Download finished: {human(done)}'))
                 self.queue.put(('pkg_done', str(dest)))
             except Exception as e:
                 self.queue.put(('log', f'Pkg download failed: {e}'))
@@ -1101,6 +1144,8 @@ class InstallerWindow(Adw.ApplicationWindow):
                         self.toastm(f'USB {item[2]} unmounted — ready to flash.')
                     else:
                         self.toastm('Unmount failed (exit %d). See log.' % item[1])
+                elif item[0] == 'prog':
+                    self.prog.set_fraction(max(0.05, min(0.99, float(item[1]))))
                 elif item[0] == 'toast':
                     self.toastm(item[1])
                 elif item[0] == 'done':
