@@ -848,6 +848,10 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.queue.put(('pkg_done', str(self.pkg_path)))
             return
         dest = self.cache_dir() / 'InstallAssistant.pkg'
+        if (self.cache_dir() / 'SharedSupport.dmg').exists():
+            self.log(f'Already unpacked: {self.cache_dir() / "SharedSupport.dmg"} — skipping download.')
+            self.queue.put(('pkg_extracted', str(self.cache_dir() / 'SharedSupport.dmg'), 0))
+            return
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists():
             self.log(f'Already downloaded: {dest}')
