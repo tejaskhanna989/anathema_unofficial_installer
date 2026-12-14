@@ -217,7 +217,6 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.efi_path = str(found)
             self.log(f'Installer already downloaded: {found}')
         GLib.timeout_add(200, self.poll)
-        GLib.timeout_add(400, lambda: (self.ask_workdir(), False)[1])
 
     # ---------- helpers ----------
 
@@ -681,6 +680,10 @@ class InstallerWindow(Adw.ApplicationWindow):
     def ask_workdir(self):
         dlg = Gtk.FileDialog()
         dlg.set_title('Choose working directory — the app only works inside this folder')
+        try:
+            dlg.set_initial_folder(Gio.File.new_for_path(str(self.cache_dir())))
+        except Exception:
+            pass
         def done(d, res):
             try:
                 f = d.select_folder_finish(res)
