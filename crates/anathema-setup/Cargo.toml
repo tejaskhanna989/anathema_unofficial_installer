@@ -21,6 +21,10 @@ path = "src/bin/esp.rs"
 name = "anathema-setup-tui"
 path = "src/bin/tui.rs"
 
+[[bin]]
+name = "anathema-linux-install"
+path = "src/bin/linux_install.rs"
+
 [dependencies]
 anathema-kc = { path = "../anathema-kc" }
 anathema-media = { path = "../anathema-media" }
