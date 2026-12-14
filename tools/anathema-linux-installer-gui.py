@@ -588,7 +588,9 @@ class InstallerWindow(Adw.ApplicationWindow):
         # Already downloaded from a previous CI run? Reuse it instead of
         # starting another ~7 minute CI run.
         cache0 = self.cache_row.get_text().strip() or str(Path.home() / '.cache/anathema')
-        existing = sorted((Path(cache0) / 'github-installer').rglob('BOOTX64.EFI')) if (Path(cache0) / 'github-installer').exists() else []
+        existing = []
+        if (Path(cache0) / 'github-installer').exists():
+            existing = sorted((Path(cache0) / 'github-installer').rglob('BOOTX64.EFI')) or sorted((Path(cache0) / 'github-installer').rglob('anathema-xboot.efi'))
         if existing:
             self.efi_row.set_text(str(existing[0]))
             self.log(f'Installer already downloaded from GitHub CI: {existing[0]}')
@@ -646,7 +648,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.queue.put(('log', f'Artifact download failed (exit {rc3}).'))
                     self.queue.put(('toast', 'CI passed, but artifact download failed. See log.'))
                     return
-                efis = sorted(dest.rglob('BOOTX64.EFI'))
+                efis = sorted(dest.rglob('BOOTX64.EFI')) or sorted(dest.rglob('anathema-xboot.efi'))
                 if efis:
                     self.queue.put(('github_efi', str(efis[0])))
                     self.queue.put(('log', f'Installer downloaded from GitHub. EFI loader: {efis[0]}'))
