@@ -3,9 +3,9 @@
 
 Pages: Welcome -> Options -> USB disk -> Install -> Done.
 
-Layout language: logo is huge on Welcome, shrinks to a small top-left mark on
-other pages, and comes back huge (700x700) on the Install page where the
-progress bar and live log appear.
+Layout language: a small logo lives in the header on every page; the Welcome
+and Install pages also show a contained in-page logo above the heading, so the
+heading, progress bar and live log are never pushed off-screen.
 """
 import gi, os, subprocess, sys, threading, queue, shutil, signal, re
 from pathlib import Path
@@ -20,8 +20,8 @@ except Exception:
 
 REPO = Path(__file__).resolve().parents[1]
 LOGO = REPO / 'tools' / 'assets' / 'anathema-logo.png'
-MIN_FREE_GB = 100  # mandatory starting free-space gate for every setup route
-MIN_FULL_GB = 100   # full macOS userland path uses the same mandatory 100 GB gate
+MIN_FREE_GB = 40   # boot-files-only safety gate (KDK download + extraction + image)
+MIN_FULL_GB = 100   # full macOS userland path gate used by this app (pipeline peak ~75 GiB)
 MIN_USB_GB = 16
 APP_ID = 'org.anathema.Installer'
 PAGES = ['Welcome', 'Options', 'USB disk', 'Install', 'Done']
@@ -137,7 +137,7 @@ class InstallerWindow(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app)
         self.set_title('Anathema Unofficial Linux Installer')
-        self.set_default_size(980, 720)
+        self.set_default_size(1020, 800)
         self.proc = None
         self.queue = queue.Queue()
         self.disks = []
@@ -178,14 +178,12 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.dot_labels.append(b)
             self.progress_dots.append(b)
 
-        # global logo holder: big on Welcome, small top-left elsewhere,
-        # huge (700) on the Install page.
-        self.logo_holder = Gtk.Box(halign=Gtk.Align.CENTER, margin_top=6, margin_bottom=0)
-        root.append(self.logo_holder)
-        self.hero_logo = logo_picture(420, 420)
-        self.hero_logo.set_halign(Gtk.Align.CENTER)
-        self.logo_holder.append(self.hero_logo)
-        self.logo_size = 420
+        # The logo is in-page (Welcome/Install) plus a small header mark on
+        # every page. There is intentionally no global logo block above the
+        # stack: it pushed page headings off-screen at large sizes.
+        self.hero_logo = None
+        self.install_logo = None
+        self.logo_size = 180
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(300)
@@ -207,6 +205,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.build_pages()
         self.refresh_disks()
         self.update_ui()
+        self.check_github()  # automatic: no manual “Check” click needed
         GLib.timeout_add(200, self.poll)
         GLib.timeout_add(200, self.logo_tick)
 
@@ -225,16 +224,55 @@ class InstallerWindow(Adw.ApplicationWindow):
     def heading(self, box, text):
         h = Gtk.Label(label=text)
         h.add_css_class('title-1')
+        h.set_halign(Gtk.Align.CENTER)
+        h.set_justify(Gtk.Justification.CENTER)
         box.append(h)
 
     def build_pages(self):
-        # s0 Welcome (OOBE style: logo, heading, one line, Continue)
+        # s0 Welcome (OOBE style: contained logo, heading, requirements, Continue)
         sc, box = self.page()
+        box.set_spacing(10)
+        self.hero_logo = logo_picture(144, 144)
+        self.hero_logo.set_halign(Gtk.Align.CENTER)
+        box.append(self.hero_logo)
         self.heading(box, 'Welcome to Anathema')
         sub = Gtk.Label(label='Create a macOS 27 Golden Gate USB installer.', wrap=True, justify=Gtk.Justification.CENTER)
         sub.add_css_class('dim-label')
+        sub.set_halign(Gtk.Align.CENTER)
         box.append(sub)
-        box.append(Gtk.Label(label='You will need: a 16 GB+ USB drive and 100 GB free space.', wrap=True, justify=Gtk.Justification.CENTER, xalign=0.5))
+        create = Gtk.Button(label='Create USB installer')
+        create.add_css_class('suggested-action')
+        create.add_css_class('pill')
+        create.set_halign(Gtk.Align.CENTER)
+        create.connect('clicked', lambda *_: self.one_click_install())
+        box.append(create)
+        g = Adw.PreferencesGroup(title='Before you start')
+        for icon, title, desc in [
+            ('drive-harddisk-usb-symbolic', '16 GB+ USB drive', 'Only needed when you write the installer to USB.'),
+            ('folder-download-symbolic', 'Free space depends on the way', 'Boot files: 40 GB safety check. Full macOS userland: 100 GB required by this app.'),
+            ('network-symbolic', 'Internet connection', 'Needed for the first Apple KDK download and optional GitHub setup.'),
+        ]:
+            row = Adw.ActionRow(title=title, subtitle=desc)
+            row.add_prefix(Gtk.Image.new_from_icon_name(icon))
+            g.add(row)
+        box.append(g)
+        ghg = Adw.PreferencesGroup(title='GitHub way (optional)')
+        self.repo_row = Adw.EntryRow(title='Choose GitHub repository (OWNER/REPO)')
+        detected = self.detect_github_repo()
+        self.repo_row.set_text(detected or 'OWNER/REPO')
+        ghg.add(self.repo_row)
+        self.github_row = Adw.ActionRow(title='GitHub', subtitle='Checking GitHub login…')
+        self.github_button = Gtk.Button(label='Set up GitHub', valign=Gtk.Align.CENTER)
+        self.github_button.add_css_class('suggested-action')
+        self.github_button.connect('clicked', lambda *_: self.github_primary())
+        self.github_row.add_suffix(self.github_button)
+        self.github_row.set_activatable_widget(self.github_button)
+        ghg.add(self.github_row)
+        # aliases kept for existing callers/tests
+        self.github_start_row = self.github_row
+        self.github_ci_button = self.github_button
+        self.github_start_ci_button = self.github_button
+        box.append(ghg)
         self.stack.add_named(sc, 's0')
 
         # s1 Options
@@ -279,30 +317,16 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.apfs_row.set_sensitive(False)
         g2.add(self.apfs_row)
         self.userland_row.connect('notify::active', lambda *_: self.apfs_row.set_sensitive(self.userland_row.get_active()))
-        r = Adw.ActionRow(title='Get Apple userspace files', subtitle='Download Apple macOS 27.3 installer files (requires typing AGREE in terminal). Building the APFS root still needs the pipeline steps.')
-        b = Gtk.Button(label='Open Apple download', valign=Gtk.Align.CENTER)
-        b.connect('clicked', lambda *_: self.open_terminal())
+        bapfs = Gtk.Button(icon_name='folder-open-symbolic', valign=Gtk.Align.CENTER)
+        bapfs.connect('clicked', lambda *_: self.pick_path(self.apfs_row, 'Select APFS root image'))
+        self.apfs_row.add_suffix(bapfs)
+        r = Adw.ActionRow(title='Get macOS 27.3 files automatically', subtitle='One button: downloads the IPSW if needed, then extracts the macOS userland files. Building a bootable APFS root image still needs the pipeline; select that image above.')
+        b = Gtk.Button(label='Get files', valign=Gtk.Align.CENTER)
+        b.add_css_class('suggested-action')
+        b.connect('clicked', lambda *_: self.get_macos_files_auto())
         r.add_suffix(b)
         r.set_activatable_widget(b)
         g2.add(r)
-        r2 = Adw.ActionRow(title='Download macOS 27.3 installer (SharedSupport.dmg)', subtitle='Uses fetch_apple.py 26C5056a; license must be accepted with AGREE in the terminal. Stores in the cache folder.')
-        b2 = Gtk.Button(label='Open', valign=Gtk.Align.CENTER)
-        b2.connect('clicked', lambda *_: self.open_terminal2())
-        r2.add_suffix(b2)
-        r2.set_activatable_widget(b2)
-        g2.add(r2)
-        r4 = Adw.ActionRow(title='Download macOS 27.3 IPSW (26C5056a) (~27 GB)', subtitle='Free: the file is hosted on Apple CDN (listed on ipsw.dev). Used to extract the macOS 27.3 userland/root files.')
-        b4 = Gtk.Button(label='Download', valign=Gtk.Align.CENTER)
-        b4.connect('clicked', lambda *_: self.download_ipsw())
-        r4.add_suffix(b4)
-        r4.set_activatable_widget(b4)
-        g2.add(r4)
-        r5 = Adw.ActionRow(title='Extract macOS userland (from IPSW or SharedSupport.dmg)', subtitle='Finds the IPSW or SharedSupport.dmg in the cache folder and extracts the macOS root files (apfs.util/fsck_apfs/newfs_apfs/APFS.framework, System/usr).')
-        b5 = Gtk.Button(label='Extract', valign=Gtk.Align.CENTER)
-        b5.connect('clicked', lambda *_: self.extract_userland())
-        r5.add_suffix(b5)
-        r5.set_activatable_widget(b5)
-        g2.add(r5)
         box.append(g2)
         g3 = Adw.PreferencesGroup(title='Installer image')
         self.out_row = Adw.EntryRow(title='Output image')
@@ -312,28 +336,6 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.full_row.set_active(True)
         g3.add(self.full_row)
         box.append(g3)
-        g4 = Adw.PreferencesGroup(title='GitHub setup (optional, for anyone)')
-        self.github_row = Adw.ActionRow(title='GitHub CLI (gh)', subtitle='Not checked yet. Use this to run the installer CI on your own GitHub fork.')
-        bgh = Gtk.Button(label='Check', valign=Gtk.Align.CENTER)
-        bgh.connect('clicked', lambda *_: self.check_github())
-        self.github_row.add_suffix(bgh)
-        self.github_row.set_activatable_widget(bgh)
-        g4.add(self.github_row)
-        self.github_setup_row = Adw.ActionRow(title='First time? Set up GitHub', subtitle='Opens a terminal, installs gh if needed, then starts GitHub login.')
-        bsetup = Gtk.Button(label='Set up', valign=Gtk.Align.CENTER)
-        bsetup.connect('clicked', lambda *_: self.setup_github())
-        self.github_setup_row.add_suffix(bsetup)
-        self.github_setup_row.set_activatable_widget(bsetup)
-        g4.add(self.github_setup_row)
-        self.github_ci_row = Adw.ActionRow(title='Run Linux installer CI', subtitle='Needs GitHub login. Runs the Linux installer workflow on your fork.')
-        bci = Gtk.Button(label='Run CI', valign=Gtk.Align.CENTER)
-        bci.set_sensitive(False)
-        bci.connect('clicked', lambda *_: self.run_github_ci())
-        self.github_ci_row.add_suffix(bci)
-        self.github_ci_row.set_activatable_widget(bci)
-        self.github_ci_button = bci
-        g4.add(self.github_ci_row)
-        box.append(g4)
         self.stack.add_named(sc, 's1')
 
         # s2 USB disk
@@ -366,6 +368,9 @@ class InstallerWindow(Adw.ApplicationWindow):
 
         # s3 Install
         sc, box = self.page()
+        self.install_logo = logo_picture(144, 144)
+        self.install_logo.set_halign(Gtk.Align.CENTER)
+        box.append(self.install_logo)
         self.heading(box, 'Install macOS 27 Golden Gate')
         self.status = Gtk.Label(label='Ready to create your USB installer.', wrap=True)
         self.status.add_css_class('dim-label')
@@ -394,8 +399,8 @@ class InstallerWindow(Adw.ApplicationWindow):
 
         # s4 Done
         sc, box = self.page()
-        done_logo = logo_picture(64, 64)
-        done_logo.set_halign(Gtk.Align.START)
+        done_logo = logo_picture(96, 96)
+        done_logo.set_halign(Gtk.Align.CENTER)
         box.append(done_logo)
         self.done = Adw.StatusPage(title='Not started yet', description='Start setup to create your USB installer.')
         self.done.set_icon_name('emblem-synchronizing-symbolic')
@@ -477,9 +482,9 @@ class InstallerWindow(Adw.ApplicationWindow):
         if self.github_status == 'checking':
             text = 'Checking GitHub CLI…'
         elif self.github_status == 'missing':
-            text = 'GitHub CLI is not installed. Click “Set up” and follow the terminal.'
+            text = 'GitHub CLI is not installed. Click “Set up GitHub” and follow the terminal.'
         elif self.github_status == 'logged_out':
-            text = 'GitHub CLI is installed, but you are not logged in. Click “Set up”.'
+            text = 'GitHub CLI is installed, but you are not logged in. Click “Set up GitHub”.'
         elif self.github_status == 'logged_in':
             text = 'GitHub is logged in. You can run the Linux installer CI.'
         else:
@@ -487,7 +492,26 @@ class InstallerWindow(Adw.ApplicationWindow):
         if detail:
             text = text + ' ' + detail
         self.github_row.set_subtitle(text)
-        self.github_ci_button.set_sensitive(self.github_status == 'logged_in')
+        if self.github_status == 'checking':
+            self.github_button.set_label('Checking…')
+            self.github_button.set_sensitive(False)
+        elif self.github_status == 'logged_in':
+            self.github_button.set_label('Run installer CI')
+            self.github_button.set_sensitive(True)
+        else:
+            self.github_button.set_label('Set up GitHub')
+            self.github_button.set_sensitive(True)
+
+    def github_primary(self):
+        # One button for the whole GitHub way: check is automatic on open.
+        if self.github_status == 'checking':
+            return
+        if self.github_status == 'logged_in':
+            self.run_github_ci()
+        elif self.github_status in ('missing', 'logged_out'):
+            self.setup_github()
+        else:
+            self.check_github()
 
     def check_github(self):
         if self.github_status == 'checking':
@@ -534,8 +558,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         parts.append('bash')
         cmd = ' && '.join(parts)
         if self.open_terminal_command(cmd, 'Opening terminal to set up GitHub CLI (gh) and log in:'):
-            self.toastm('In the terminal: install if asked, then log in to GitHub. Afterwards click Check here.')
-            self.log('After login finishes, return here and click “Check”, then “Run CI”.')
+            self.toastm('In the terminal: install if asked, then log in to GitHub.')
+            self.log('After login finishes, return here — the button becomes “Run installer CI” automatically.')
 
     def detect_github_repo(self):
         try:
@@ -550,10 +574,26 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def run_github_ci(self):
         if self.github_status != 'logged_in':
-            self.toastm('GitHub is not logged in yet. Click “Set up”, then “Check”.')
+            self.toastm('GitHub is not logged in yet. Click “Set up GitHub”.')
             self.check_github()
             return
-        repo = self.detect_github_repo()
+        repo = None
+        repo_text = ''
+        if getattr(self, 'repo_row', None) is not None:
+            repo_text = self.repo_row.get_text().strip()
+        if repo_text and repo_text != 'OWNER/REPO' and re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo_text):
+            repo = repo_text
+        if not repo:
+            repo = self.detect_github_repo()
+        # Already downloaded from a previous CI run? Reuse it instead of
+        # starting another ~7 minute CI run.
+        cache0 = self.cache_row.get_text().strip() or str(Path.home() / '.cache/anathema')
+        existing = sorted((Path(cache0) / 'github-installer').rglob('BOOTX64.EFI')) if (Path(cache0) / 'github-installer').exists() else []
+        if existing:
+            self.efi_row.set_text(str(existing[0]))
+            self.log(f'Installer already downloaded from GitHub CI: {existing[0]}')
+            self.toastm('CI installer already downloaded. Now choose USB and flash.')
+            return
         if not repo:
             self.toastm('Could not detect your GitHub fork from git remote “origin”.')
             self.log('Run this from your fork clone: gh workflow run linux-installer.yml --ref main')
@@ -561,26 +601,72 @@ class InstallerWindow(Adw.ApplicationWindow):
             return
         gh = shutil.which('gh') or 'gh'
         cmd = [gh, 'workflow', 'run', 'linux-installer.yml', '--ref', 'main', '--repo', repo]
+        cache = self.cache_row.get_text().strip() or str(Path.home() / '.cache/anathema')
         self.log('Starting Linux installer CI on GitHub: ' + ' '.join(cmd))
         self.toastm('Starting CI on GitHub…')
 
+        def stream(args):
+            p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            out = []
+            for line in p.stdout:
+                out.append(line.rstrip('\n'))
+                self.queue.put(('log', line.rstrip('\n')))
+            return p.wait(), '\n'.join(out)
+
         def work():
             try:
-                p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
-                for line in p.stdout:
-                    self.queue.put(('log', line.rstrip('\n')))
-                rc = p.wait()
+                rc, out = stream(cmd)
                 self.queue.put(('log', f'GitHub Actions: https://github.com/{repo}/actions/workflows/linux-installer.yml'))
-                self.queue.put(('toast', 'CI started. Open GitHub Actions to watch it.' if rc == 0 else f'CI command failed (exit {rc}). See the Install page log.'))
+                if rc != 0:
+                    self.queue.put(('toast', f'CI command failed (exit {rc}). See the Install page log.'))
+                    return
+                m = re.search(r'actions/runs/(\d+)', out)
+                run_id = m.group(1) if m else None
+                if not run_id:
+                    import json as _json
+                    r = subprocess.run([gh, 'run', 'list', '--workflow', 'linux-installer.yml', '--repo', repo, '--limit', '1', '--json', 'databaseId'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)
+                    try:
+                        run_id = str(_json.loads(r.stdout or '[]')[0]['databaseId'])
+                    except Exception:
+                        run_id = None
+                if not run_id:
+                    self.queue.put(('toast', 'CI started. Open GitHub Actions to watch it, then download the artifact.'))
+                    return
+                self.queue.put(('log', f'CI run {run_id} started on GitHub — waiting for it to finish…'))
+                rc2, _ = stream([gh, 'run', 'watch', run_id, '--repo', repo, '--exit-status'])
+                if rc2 != 0:
+                    self.queue.put(('log', f'CI run {run_id} did not succeed (exit {rc2}).'))
+                    self.queue.put(('toast', 'CI did not succeed. See GitHub Actions.'))
+                    return
+                dest = Path(cache) / 'github-installer'
+                dest.mkdir(parents=True, exist_ok=True)
+                self.queue.put(('log', f'CI succeeded — downloading installer artifact to {dest}…'))
+                rc3, _ = stream([gh, 'run', 'download', run_id, '--repo', repo, '--name', 'linux-installer', '--dir', str(dest)])
+                if rc3 != 0:
+                    self.queue.put(('log', f'Artifact download failed (exit {rc3}).'))
+                    self.queue.put(('toast', 'CI passed, but artifact download failed. See log.'))
+                    return
+                efis = sorted(dest.rglob('BOOTX64.EFI'))
+                if efis:
+                    self.queue.put(('github_efi', str(efis[0])))
+                    self.queue.put(('log', f'Installer downloaded from GitHub. EFI loader: {efis[0]}'))
+                    self.queue.put(('toast', 'CI installer downloaded from GitHub. Now choose USB and flash.'))
+                else:
+                    self.queue.put(('log', f'Downloaded artifact to {dest}, but no BOOTX64.EFI was found under it.'))
+                    self.queue.put(('toast', 'Artifact downloaded, but EFI loader not found. See log.'))
             except Exception as e:
-                self.queue.put(('log', f'Error starting CI: {e}'))
-                self.queue.put(('toast', f'Could not start CI: {e}'))
+                self.queue.put(('log', f'Error running/downloading CI: {e}'))
+                self.queue.put(('toast', f'CI flow failed: {e}'))
 
         threading.Thread(target=work, daemon=True).start()
 
     # ---------- navigation / logo animation ----------
 
     def go(self, delta):
+        # From the USB page, the bottom button creates the installer directly.
+        if self.step == 2 and delta > 0:
+            self.start_build()
+            return
         ns = max(0, min(len(PAGES) - 1, self.step + delta))
         self.step = ns
         self.update_ui()
@@ -598,32 +684,17 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.update_ui()
 
     def animate_logo(self, target):
-        start = self.logo_size
-        steps = 12
-        if self.animate_id is not None:
-            try:
-                GLib.source_remove(self.animate_id)
-            except Exception:
-                pass
-        i = [0]
-        def tick():
-            i[0] += 1
-            t = i[0] / steps
-            t = 1 - (1 - t) * (1 - t)
-            size = int(start + (target - start) * t)
-            self.logo_size = size
-            self.hero_logo.set_size_request(size, size)
-            if i[0] >= steps:
-                self.animate_id = None
-                return False
-            return True
-        self.animate_id = GLib.timeout_add(16, tick)
+        # Kept for compatibility; sizing is now fixed in-page (Welcome 180,
+        # Install 144), so this only resizes the Welcome logo if called.
+        if getattr(self, 'hero_logo', None) is None:
+            return
+        self.hero_logo.set_size_request(target, target)
 
     def update_ui(self):
         self.stack.set_visible_child_name(f's{self.step}')
         self.back.set_sensitive(self.step > 0)
         self.next.set_visible(self.step < len(PAGES) - 1)
-        self.next.set_label('Continue')
+        self.next.set_label('Create installer' if self.step == 2 else 'Continue')
         for i, l in enumerate(self.dot_labels):
             try:
                 l.remove_css_class('accent')
@@ -634,21 +705,8 @@ class InstallerWindow(Adw.ApplicationWindow):
                     l.add_css_class('accent')
                 except Exception:
                     pass
-        # logo placement: big on Welcome; small top-left on Options/USB; huge on Install
-        if self.step == 0:
-            self.logo_holder.set_halign(Gtk.Align.CENTER)
-            self.logo_holder.set_margin_start(0)
-            self.animate_logo(420)
-        elif self.step in (1, 2):
-            self.logo_holder.set_halign(Gtk.Align.START)
-            self.logo_holder.set_margin_start(24)
-            self.animate_logo(64)
-        elif self.step == 3:
-            self.logo_holder.set_halign(Gtk.Align.CENTER)
-            self.logo_holder.set_margin_start(0)
-            self.animate_logo(700)
-        else:
-            self.animate_logo(260)
+        # Logos are in-page (Welcome/Install/Done) plus the small header mark;
+        # no global animated logo block to push headings off-screen.
         if self.step == 2:
             self.refresh_disks()
             # no continue without a USB selection
@@ -716,22 +774,40 @@ class InstallerWindow(Adw.ApplicationWindow):
                 cands.append(p)
         return cands
 
-    def download_ipsw(self):
+    def download_ipsw(self, on_downloaded=False):
         cache = self.cache_row.get_text().strip() or str(Path.home() / '.cache/anathema')
         dest = Path(cache) / IPSW_URL.rstrip('/').split('/')[-1]
         self.log(f'Downloading macOS 27.3 IPSW (~27 GB) to {dest}')
         if dest.exists():
             self.log(f'Already downloaded: {dest}')
+            if on_downloaded:
+                self.queue.put(('auto_extract',))
             return
         import urllib.request
         self.log('Downloading (this can take a while)...')
         def dl():
             try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
                 urllib.request.urlretrieve(IPSW_URL, dest)
                 self.queue.put(('log', f'IPSW downloaded: {dest}'))
+                if on_downloaded:
+                    self.queue.put(('auto_extract',))
             except Exception as e:
                 self.queue.put(('log', f'Download failed: {e}'))
         threading.Thread(target=dl, daemon=True).start()
+
+    def get_macos_files_auto(self):
+        cache = self.cache_row.get_text().strip() or str(Path.home() / '.cache/anathema')
+        if not self.userland_row.get_active():
+            self.userland_row.set_active(True)
+            self.log('Full macOS userland selected automatically.')
+        if self.find_ipsw(cache) or self.find_dmg(cache):
+            self.log('macOS files already downloaded — extracting…')
+            self.extract_userland()
+            self.toastm('Extracting macOS files…')
+            return
+        self.toastm('Downloading macOS 27.3 IPSW (~27 GB)…')
+        self.download_ipsw(on_downloaded=True)
 
     def extract_userland(self):
         cache = self.cache_row.get_text().strip() or str(Path.home() / '.cache/anathema')
@@ -763,6 +839,27 @@ class InstallerWindow(Adw.ApplicationWindow):
             p.wait()
         except Exception as e:
             self.queue.put(('log', f'Error: {e}'))
+
+    def one_click_install(self):
+        # Beginner path: defaults are already set (automatic boot files, GPT
+        # image, dry-run write). Auto-select a single usable USB; otherwise
+        # take the user to the USB page to choose.
+        self.refresh_disks()
+        usable = [d for d in self.disks if not d['mounts']]
+        if len(usable) == 1:
+            idx = self.disks.index(usable[0])
+            row = self.disk_list.get_row_at_index(idx)
+            if row is not None:
+                self.disk_list.select_row(row)
+            self.toastm('One USB found — creating your installer image…')
+            self.start_build()
+            return
+        if not usable:
+            self.toastm('Plug in a USB drive (16 GB+), then click Create again.')
+            self.go_to(2)
+            return
+        self.toastm('More than one USB found — choose yours.')
+        self.go_to(2)
 
     # ---------- build ----------
 
@@ -796,7 +893,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             if free < need_gb * 1024 ** 3:
                 raise RuntimeError(f'Setup is blocked: this installer requires {need_gb} GB free space in the cache/download location (have {human(free)}). Free at least {need_gb} GB or choose a larger disk for the cache folder.')
             if want_userland and apfs:
-                self.log('Note: 100 GB free space is mandatory before setup starts. The pipeline driver also deletes intermediates and can use /dev/shm for the step-81 tree when available.')
+                self.log('Note: the full macOS userland path requires 100 GB free in this app (pipeline peak ~75 GiB; deletions/tmpfs can lower the peak, but the app gate stays).')
             exe = self.installer_bin() or shutil.which('anathema-linux-install')
             base = [exe] if exe else ['cargo', 'run', '-q', '-p', 'anathema-setup', '--bin', 'anathema-linux-install', '--']
             cmd = base + ['--efi', efi, '--out', out, '--cache', cache]
@@ -889,6 +986,9 @@ class InstallerWindow(Adw.ApplicationWindow):
                 if item[0] == 'log':
                     msg = item[1]
                     self.log(msg)
+                    low = msg.lower()
+                    if hasattr(self, 'github_row') and any(k in low for k in ('ci run', 'ci succeeded', 'downloading installer artifact', 'github actions:', 'not found', '404', 'installer downloaded')):
+                        self.github_row.set_subtitle(msg)
                     m = re.search(r'(\d+(?:\.\d+)?)%', msg)
                     if m:
                         frac = max(0.05, min(0.99, float(m.group(1)) / 100.0))
@@ -897,15 +997,23 @@ class InstallerWindow(Adw.ApplicationWindow):
                     if msg.lower().startswith('wrote ') or msg.lower().startswith('write complete') or 'ready' in msg.lower():
                         self.prog.set_fraction(0.98)
                         self.prog.set_text(msg[:90])
+                elif item[0] == 'auto_extract':
+                    self.log('Download finished — extracting macOS userland files…')
+                    self.toastm('Extracting macOS files…')
+                    self.extract_userland()
+                elif item[0] == 'github_efi':
+                    self.efi_row.set_text(item[1])
+                    self.log(f'Using EFI loader downloaded from GitHub CI: {item[1]}')
+                    self.toastm('Installer downloaded from GitHub. Now choose USB and flash.')
                 elif item[0] == 'github':
                     self.github_status = item[1]
                     self.update_github_ui(item[2] if len(item) > 2 else '')
                     if self.github_status == 'logged_in':
                         self.toastm('GitHub is logged in. You can run CI.')
                     elif self.github_status == 'missing':
-                        self.toastm('GitHub CLI is not installed. Click “Set up”.')
+                        self.toastm('GitHub CLI is not installed. Click “Set up GitHub”.')
                     elif self.github_status == 'logged_out':
-                        self.toastm('GitHub is not logged in. Click “Set up”.')
+                        self.toastm('GitHub is not logged in. Click “Set up GitHub”.')
                 elif item[0] == 'toast':
                     self.toastm(item[1])
                 elif item[0] == 'done':
@@ -936,7 +1044,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                         self.done.set_icon_name('dialog-error-symbolic')
                         self.done_text.set_text(
                             f'Exit code: {rc}\n\n'
-                            'Common issues: no internet for KDK download, not enough space (need 100 GB), '
+                            'Common issues: no internet for KDK download, not enough free space (boot-only: 40 GB; full userland: 100 GB), '
                             'USB not selected/unmounted, or missing sudo for real write. Check the log on the Install page.'
                         )
                         self.step = 4

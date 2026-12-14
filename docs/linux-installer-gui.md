@@ -8,25 +8,28 @@ Run:
 python3 tools/anathema-linux-installer-gui.py
 ```
 
-Layout language: the logo is huge on Welcome, shrinks to a small top-left mark on the Options/USB pages, and comes back huge (700×700) on the Install page where the progress bar and live log are.
+Layout language: a small logo lives in the header on every page; Welcome and Install also show a contained in-page logo above the heading, so headings, the progress bar and the live log are never pushed off-screen.
 
 What it does:
 
 - Boot files: downloads the pinned Apple KDK and builds xkernel/xkc (or use manual files).
-- Checks: **≥ 100 GB free space is mandatory before setup starts**; USB must be ≥ 16 GB when you choose to write.
+- Checks: free space is route-dependent — **40 GB safety gate for boot-files-only**, **100 GB gate for the full macOS userland path**; USB must be ≥ 16 GB when you choose to write.
 - USB safety: system/mounted disks are refused; real writes require root + typing the disk name; dry run is the default.
-- GitHub setup helper (Options page): **Check** detects the GitHub CLI (`gh`) and login state. **Set up** opens a terminal that installs `gh` when missing (apt/dnf/pacman/zypper when available), then runs `gh auth login` and `gh auth status`, so a first-time user can get set up without knowing commands. **Run CI** starts the `linux-installer.yml` workflow on the detected `origin` fork and logs the GitHub Actions URL.
+- GitHub setup helper: shown once, on the **Welcome/start page** (there are no duplicate GitHub buttons in Options). **Choose GitHub repository** defaults to the detected `origin` fork (`OWNER/REPO`) and can be edited. The single GitHub button auto-checks the GitHub CLI (`gh`) and login state on open; **Set up GitHub** opens a terminal that installs `gh` when missing (apt/dnf/pacman/zypper when available), then runs `gh auth login` and `gh auth status`, so a first-time user can get set up without knowing commands. and the same button then becomes **Run installer CI**: it starts the `linux-installer.yml` workflow on the chosen repository, waits for CI to finish, downloads the `linux-installer` artifact into `<cache>/github-installer`, and points the Loader EFI path at the downloaded `BOOTX64.EFI` — after that you only choose the USB and flash locally. Apple macOS files are always downloaded locally (cache folder via **Get files**), never by CI.
 - macOS userland/APFS: Apple ships no standalone userland download. Free online source for the macOS 27.3 IPSW: https://ipsw.dev/macos/27 (files hosted on Apple's CDN, e.g. `https://updates.cdn-apple.com/2026FallSeed/f235859d-6f2c-4aed-91df-c5e8e15602fd/UniversalMac_27.3_26C5056a_Restore.ipsw`). The GUI has a "Download macOS 27.3 IPSW (26C5056a)" row that fetches it into the cache folder, and an "Extract macOS userland" row that extracts the root files from the IPSW or from a `SharedSupport.dmg` (via `fetch_apple.py 26C5056a`, AGREE required).
 
 Honest limits: this creates the Anathema boot image (loader/kernel stage). A full macOS 27.3 userland/root/installer image still needs the Apple installer inputs, license acceptance, and the pipeline steps (see `docs/m27-linux.md`).
 
-## For anyone: set up GitHub and run the CI yourself
+## For anyone: set up GitHub, run the CI, download the installer, flash locally
 
-You do not need to know `gh` commands. In the GUI Options page:
+You do not need to know `gh` commands. On the Welcome/start page:
 
-1. Click **Check**. The app tells you whether `gh` is installed and whether you are logged in.
-2. If it is missing or you are logged out, click **Set up**. A terminal opens, installs GitHub CLI if needed, and starts GitHub login (`gh auth login`). Follow the prompts (browser login is fine).
-3. Back in the app, click **Check** again, then **Run CI**. The app detects your fork from the `origin` remote and starts `.github/workflows/linux-installer.yml` on `main`, logging the Actions URL.
+1. Open the app — it automatically checks `gh` and your login state, and fills in your fork from the `origin` remote (you can edit OWNER/REPO in **Choose GitHub repository**).
+2. Click the single GitHub button. If `gh` is missing or you are logged out, a terminal opens, installs GitHub CLI if needed, and starts GitHub login (`gh auth login`). Follow the prompts (browser login is fine).
+3. After login, the same button automatically becomes **Run installer CI**. Click it once; the app starts `.github/workflows/linux-installer.yml` on `main` for the chosen repository, **waits for CI to finish on GitHub, downloads the `linux-installer` artifact into `<cache>/github-installer`, and switches the Loader EFI path to the downloaded `BOOTX64.EFI`**.
+4. Then choose your USB in the app and flash (dry-run is the default; a real write still needs dry-run off, the typed disk name, and root).
+
+Where does macOS itself come from? **Locally, never from CI.** The **Get files** button downloads the macOS 27.3 IPSW (~27 GB, Apple CDN) into your local cache folder and extracts it there when you ask for the full userland. CI never downloads Apple files and never builds the Apple APFS root image; it only builds/tests the installer bundle (GUI + CLI + UEFI loader) and uploads it as an artifact.
 
 Your fork must contain `.github/workflows/linux-installer.yml` (it does in this repo). If the app cannot detect `origin`, run the same workflow manually:
 
@@ -45,9 +48,9 @@ gh auth status
 
 ## Disk space (be honest about the numbers)
 
-- Every route in the GUI now requires **≥ 100 GB free** in the cache/download location before building. This is a deliberate safety gate: older 40/50/58 GB estimates were too tight once downloads, extracted trees, intermediate images, and the final USB image are counted.
-- Full macOS 27.3 userland/root path: the GUI enforces the same **≥ 100 GB** gate. The pipeline driver deletes intermediates (and can use `TREE=/dev/shm/tree273` when `/dev/shm` has ~32 GB), but the app does not start setup below 100 GB free.
-- On a machine with less than 100 GB free, the GUI blocks the build with a clear error instead of failing halfway through downloads/extraction.
+- Boot-files-only route: **40 GB safety gate** in the cache/download location (KDK ~1.3 GB + extraction + image; the gate is deliberately conservative).
+- Full macOS 27.3 userland/root path: the GUI enforces a **100 GB gate**. The pipeline peak is ~75 GiB (root27 ~39 GiB + step-30 inputs ~36 GiB coexisting); the pipeline driver deletes intermediates (and can use `TREE=/dev/shm/tree273` when `/dev/shm` has ~32 GB), but the app does not start the full path below 100 GB free.
+- On a machine with less than the route needs, the GUI blocks the build with a clear error instead of failing halfway through downloads/extraction.
 
 ## min50gb driver
 

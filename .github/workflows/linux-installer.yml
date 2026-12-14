@@ -56,7 +56,7 @@ jobs:
         run: |
           bash -n tools/m27/r273/pipeline/min50gb.sh
           python3 -B -m py_compile tools/anathema-linux-installer-gui.py tools/anathema-apfs-userland.py
-          grep -q '^MIN_FREE_GB = 100' tools/anathema-linux-installer-gui.py
+          grep -q '^MIN_FREE_GB = 40' tools/anathema-linux-installer-gui.py
           grep -q '^MIN_FULL_GB = 100' tools/anathema-linux-installer-gui.py
       - name: GUI starts under Xvfb
         run: |
