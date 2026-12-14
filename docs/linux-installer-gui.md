@@ -1,4 +1,4 @@
-# Anathema USB Installer (local automatic setup GUI)
+# Anathema Unofficial Linux Installer (local automatic setup GUI)
 
 `tools/anathema-linux-installer-gui.py` — a single-page GTK4/Libadwaita app. No CI, no GitHub: everything downloads and builds **locally** on your PC, then flashes your USB.
 

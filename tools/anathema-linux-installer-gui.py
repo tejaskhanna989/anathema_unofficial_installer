@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Anathema USB Installer — local automatic setup, all-in-one GUI.
+"""Anathema Unofficial Linux Installer — local automatic setup, all-in-one GUI.
 
 One page, one button, no CI:
   1. Choose a working folder (the app only works inside it).
@@ -97,7 +97,7 @@ def logo_picture(width=144, height=144):
 class InstallerWindow(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app)
-        self.set_title('Anathema USB Installer')
+        self.set_title('Anathema Unofficial Linux Installer')
         self.set_default_size(980, 860)
         self.proc = None
         self.queue = queue.Queue()
@@ -124,7 +124,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             title_box.append(img)
         except Exception:
             pass
-        title_box.append(Gtk.Label(label='Anathema USB Installer'))
+        title_box.append(Gtk.Label(label='Anathema Unofficial Linux Installer'))
         hb.set_title_widget(title_box)
         hb.add_css_class('flat')
         tv.add_top_bar(hb)
@@ -140,7 +140,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         logo = logo_picture(144, 144)
         logo.set_halign(Gtk.Align.CENTER)
         box.append(logo)
-        h = Gtk.Label(label='Anathema USB Installer')
+        h = Gtk.Label(label='Anathema Unofficial Linux Installer')
         h.add_css_class('title-1')
         h.set_halign(Gtk.Align.CENTER)
         box.append(h)
