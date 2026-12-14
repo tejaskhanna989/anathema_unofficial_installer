@@ -20,8 +20,8 @@ except Exception:
 
 REPO = Path(__file__).resolve().parents[1]
 LOGO = REPO / 'tools' / 'assets' / 'anathema-logo.png'
-MIN_FREE_GB = 40
-MIN_FULL_GB = 100   # full macOS userland path: ~50 GB with the tree in tmpfs (see min50gb.sh); 100 GB is the safe margin
+MIN_FREE_GB = 100  # mandatory starting free-space gate for every setup route
+MIN_FULL_GB = 100   # full macOS userland path uses the same mandatory 100 GB gate
 MIN_USB_GB = 16
 APP_ID = 'org.anathema.Installer'
 PAGES = ['Welcome', 'Options', 'USB disk', 'Install', 'Done']
@@ -160,7 +160,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             pass
         title_box.append(Gtk.Label(label='Anathema Unofficial Linux Installer'))
         hb.set_title_widget(title_box)
-        hb.add_css_classes(['flat'])
+        hb.add_css_class('flat')
         tv.add_top_bar(hb)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -170,9 +170,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.progress_dots = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.CENTER, margin_top=8, margin_bottom=8)
         root.append(self.progress_dots)
         self.dot_labels = []
-        for name in PAGES:
-            b = Gtk.Label(label=name)
-            b.add_css_class('dim-label')
+        for i, name in enumerate(PAGES):
+            b = Gtk.Button(label=name)
+            b.add_css_class('flat')
+            b.connect('clicked', lambda button, idx=i: self.go_to(idx))
             self.dot_labels.append(b)
             self.progress_dots.append(b)
 
@@ -193,10 +194,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         nav = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, margin_start=18, margin_end=18, margin_bottom=16, margin_top=8)
         root.append(nav)
         self.back = Gtk.Button(label='Back')
-        self.back.add_css_classes(['flat'])
+        self.back.add_css_class('flat')
         self.back.connect('clicked', lambda *_: self.go(-1))
         self.next = Gtk.Button(label='Continue')
-        self.next.add_css_classes(['suggested-action'])
+        self.next.add_css_class('suggested-action')
         self.next.connect('clicked', lambda *_: self.go(1))
         nav.append(self.back)
         nav.append(Gtk.Box(hexpand=True))
@@ -226,24 +227,13 @@ class InstallerWindow(Adw.ApplicationWindow):
         box.append(h)
 
     def build_pages(self):
-        # s0 Welcome
+        # s0 Welcome (OOBE style: logo, heading, one line, Continue)
         sc, box = self.page()
-        hero = svg_picture(HERO_SVG, 420, 280)
-        hero.set_halign(Gtk.Align.CENTER)
-        box.append(hero)
-        self.heading(box, 'Anathema Unofficial Linux Installer')
-        sub = Gtk.Label(label='Create a macOS 27 Golden Gate USB/installer image on this Linux PC.', wrap=True, justify=Gtk.Justification.CENTER)
+        self.heading(box, 'Welcome to Anathema')
+        sub = Gtk.Label(label='Create a macOS 27 Golden Gate USB installer.', wrap=True, justify=Gtk.Justification.CENTER)
+        sub.add_css_class('dim-label')
         box.append(sub)
-        g = Adw.PreferencesGroup()
-        for icon, t, d in [
-            ('folder-download-symbolic', 'Downloads required Apple KDK automatically', 'Pinned Apple Kernel Debug Kit 26C5056a is downloaded and built into xkernel/xkc.'),
-            ('drive-harddisk-usb-symbolic', 'Works with 16 GB+ USB drives', 'The selected USB will be erased only if you explicitly choose to write it.'),
-            ('security-high-symbolic', 'Safe checks before writing', 'System disks and mounted targets are refused.'),
-        ]:
-            row = Adw.ActionRow(title=t, subtitle=d)
-            row.add_prefix(Gtk.Image.new_from_icon_name(icon))
-            g.add(row)
-        box.append(g)
+        box.append(Gtk.Label(label='You will need: a 16 GB+ USB drive and 100 GB free space.', wrap=True, justify=Gtk.Justification.CENTER, xalign=0.5))
         self.stack.add_named(sc, 's0')
 
         # s1 Options
@@ -454,6 +444,18 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.step = ns
         self.update_ui()
 
+    def go_to(self, idx):
+        # step buttons: jump freely, but never past the USB page without a USB
+        if idx > self.step:
+            if idx >= 2 and self.selected_usb() is None:
+                self.toastm('Select a USB drive first (step 3 of 5).')
+                idx = 2
+            if self.step >= 2 and idx > 2 and self.selected_usb() is None:
+                self.toastm('Select a USB drive first (step 3 of 5).')
+                idx = 2
+        self.step = max(0, min(len(PAGES) - 1, idx))
+        self.update_ui()
+
     def animate_logo(self, target):
         start = self.logo_size
         steps = 12
@@ -651,9 +653,9 @@ class InstallerWindow(Adw.ApplicationWindow):
             free = disk_free(cache)
             need_gb = MIN_FULL_GB if (want_userland and apfs) else MIN_FREE_GB
             if free < need_gb * 1024 ** 3:
-                raise RuntimeError(f'Need {need_gb} GB free space (have {human(free)}).')
+                raise RuntimeError(f'Setup is blocked: this installer requires {need_gb} GB free space in the cache/download location (have {human(free)}). Free at least {need_gb} GB or choose a larger disk for the cache folder.')
             if want_userland and apfs:
-                self.log(f'Note: the full macOS userland path fits ~50 GB if the step-81 tree goes to /dev/shm (see tools/m27/r273/pipeline/min50gb.sh); 100 GB is required here for headroom.')
+                self.log('Note: 100 GB free space is mandatory before setup starts. The pipeline driver also deletes intermediates and can use /dev/shm for the step-81 tree when available.')
             exe = self.installer_bin() or shutil.which('anathema-linux-install')
             base = [exe] if exe else ['cargo', 'run', '-q', '-p', 'anathema-setup', '--bin', 'anathema-linux-install', '--']
             cmd = base + ['--efi', efi, '--out', out, '--cache', cache]
@@ -782,7 +784,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                         self.done.set_icon_name('dialog-error-symbolic')
                         self.done_text.set_text(
                             f'Exit code: {rc}\n\n'
-                            'Common issues: no internet for KDK download, not enough space (need 40 GB), '
+                            'Common issues: no internet for KDK download, not enough space (need 100 GB), '
                             'USB not selected/unmounted, or missing sudo for real write. Check the log on the Install page.'
                         )
                         self.step = 4

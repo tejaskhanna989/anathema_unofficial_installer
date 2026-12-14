@@ -12,9 +12,9 @@
 #       Tahoe-free root needs the Mac-side m27aot conversions (NO_TAHOE.md).
 #   tahoe: runs step 10 normally.
 #
-# Deletion discipline (best effort to minimize the peak). Honest floor:
-# the peak is ~75 GiB during steps 30-40 (root27 39 GiB + step-30 inputs
-# ~36 GiB must coexist); 50 GB is NOT achievable for this route.
+# Space gate: this driver refuses to start below 100 GB free under $WORK.
+# Deletions below still reduce the peak (the natural pipeline peak is
+# ~75 GiB during steps 30-40: root27 39 GiB + step-30 inputs ~36 GiB).
 #
 # Deletions:
 #   * 27.3 dmg and KDK right after step 05 (not needed later)
@@ -28,6 +28,14 @@ cd "$(dirname "$0")"
 . ./config.sh
 MODE=${1:-no-tahoe}
 [ "$MODE" = "tahoe" ] || [ "$MODE" = "no-tahoe" ] || { echo "usage: $0 [no-tahoe|tahoe]"; exit 2; }
+
+# Mandatory 100 GB starting gate (the GUI enforces the same requirement).
+MIN_FREE_GB=100; export MIN_FREE_GB
+avail_gb=$(df -BG "$WORK" | awk 'NR==2 { gsub(/G/, "", $4); print $4 }')
+if [ "${avail_gb:-0}" -lt 100 ]; then
+    echo "ERROR: setup blocked: needs 100 GB free under $WORK (have ${avail_gb:-0} GB). Free space or set WORK to a larger disk." >&2
+    exit 1
+fi
 
 # bypass the preflight Tahoe check (00/20/50 accept this marker)
 if [ "$MODE" = "no-tahoe" ]; then

@@ -1,0 +1,107 @@
+name: Linux installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/linux-installer.yml
+      - Cargo.lock
+      - crates/anathema-setup/Cargo.toml
+      - crates/anathema-setup/src/bin/linux_install.rs
+      - docs/linux-installer-gui.md
+      - tools/anathema-apfs-userland.py
+      - tools/anathema-linux-installer-gui.py
+      - tools/assets/anathema-logo.png
+      - tools/m27/r273/pipeline/min50gb.sh
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/linux-installer.yml
+      - Cargo.lock
+      - crates/anathema-setup/Cargo.toml
+      - crates/anathema-setup/src/bin/linux_install.rs
+      - docs/linux-installer-gui.md
+      - tools/anathema-apfs-userland.py
+      - tools/anathema-linux-installer-gui.py
+      - tools/assets/anathema-logo.png
+      - tools/m27/r273/pipeline/min50gb.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-installer-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Linux installer GUI + CLI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install GUI smoke-test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gir1.2-gtk-4.0 gir1.2-adw-1 xvfb
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.99.1"
+          targets: x86_64-unknown-uefi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Check installer scripts and Python
+        run: |
+          bash -n tools/m27/r273/pipeline/min50gb.sh
+          python3 -B -m py_compile tools/anathema-linux-installer-gui.py tools/anathema-apfs-userland.py
+          grep -q '^MIN_FREE_GB = 100' tools/anathema-linux-installer-gui.py
+          grep -q '^MIN_FULL_GB = 100' tools/anathema-linux-installer-gui.py
+      - name: GUI starts under Xvfb
+        run: |
+          set +e
+          timeout 8 xvfb-run -a python3 tools/anathema-linux-installer-gui.py
+          rc=$?
+          set -e
+          # timeout (124) means the GUI stayed open; any other code is a startup failure.
+          test "$rc" -eq 124
+      - name: Build UEFI loader and Linux installer CLI
+        run: |
+          cargo build --locked --release -p anathema-xboot --target x86_64-unknown-uefi
+          cargo build --locked --release -p anathema-setup --bin anathema-linux-install
+          ./target/release/anathema-linux-install --help >/tmp/anathema-linux-install-help.txt
+          grep -q 'anathema-install-linux' /tmp/anathema-linux-install-help.txt
+      - name: Synthetic GPT image smoke test
+        run: |
+          smoke="$RUNNER_TEMP/installer-smoke"
+          mkdir -p "$smoke"
+          dd if=/dev/zero of="$smoke/xkernel" bs=1M count=1 status=none
+          dd if=/dev/zero of="$smoke/xkc.bin" bs=1M count=1 status=none
+          ./target/release/anathema-linux-install \
+            --efi target/x86_64-unknown-uefi/release/anathema-xboot.efi \
+            --kernel "$smoke/xkernel" \
+            --xkc "$smoke/xkc.bin" \
+            --out "$smoke/anathema-smoke.img" \
+            --mode gpt
+          size=$(stat -c %s "$smoke/anathema-smoke.img")
+          echo "smoke image bytes: $size"
+          test "$size" -gt 209715200
+      - name: Stage downloadable Linux installer bundle
+        run: |
+          bundle=dist/anathema-linux-installer
+          mkdir -p "$bundle/tools/assets" "$bundle/tools/m27/r273/pipeline" "$bundle/docs"
+          cp tools/anathema-linux-installer-gui.py "$bundle/tools/"
+          cp tools/anathema-apfs-userland.py "$bundle/tools/"
+          cp tools/assets/anathema-logo.png "$bundle/tools/assets/"
+          cp tools/m27/r273/pipeline/min50gb.sh "$bundle/tools/m27/r273/pipeline/"
+          cp docs/linux-installer-gui.md "$bundle/docs/"
+          cp target/release/anathema-linux-install "$bundle/"
+          cp target/x86_64-unknown-uefi/release/anathema-xboot.efi "$bundle/"
+          chmod +x "$bundle/tools/anathema-linux-installer-gui.py" "$bundle/tools/anathema-apfs-userland.py" "$bundle/tools/m27/r273/pipeline/min50gb.sh" "$bundle/anathema-linux-install"
+          find "$bundle" -type f -maxdepth 6 -print
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-installer
+          if-no-files-found: error
+          path: dist/anathema-linux-installer
