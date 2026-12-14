@@ -164,9 +164,14 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.disk_list.add_css_class('boxed-list')
         g.add(self.disk_list)
         box.append(g)
-        ref = Gtk.Button(label='Refresh drives', halign=Gtk.Align.START)
+        row = Gtk.Box(spacing=8, halign=Gtk.Align.START)
+        ref = Gtk.Button(label='Refresh drives')
         ref.connect('clicked', lambda *_: self.refresh_disks())
-        box.append(ref)
+        row.append(ref)
+        self.unmount_button = Gtk.Button(label='Unmount drive')
+        self.unmount_button.connect('clicked', lambda *_: self.unmount_selected())
+        row.append(self.unmount_button)
+        box.append(row)
 
         # --- Flash ---
         g = Adw.PreferencesGroup(title='2 · Flash USB')
@@ -502,6 +507,34 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.log(f'USB auto-selected: {usable[0]["path"]} ({usable[0]["name"]})')
         elif self.disks:
             self.disk_list.select_row(self.disk_list.get_row_at_index(0))
+
+    def unmount_selected(self):
+        d = self.selected_usb()
+        if not d:
+            self.toastm('Select a USB drive first.')
+            self.log('Unmount: no USB selected.')
+            return
+        mounts = list(d.get('mounts') or [])
+        if not mounts:
+            self.toastm(f'{d["path"]} is not mounted — already unmounted.')
+            self.log(f'{d["path"]} is not mounted.')
+            self.refresh_disks()
+            return
+
+        def work():
+            rc_all = 0
+            for mp in mounts:
+                if shutil.which('udisksctl'):
+                    cmd = ['udisksctl', 'unmount', '--mountpoint', mp]
+                elif shutil.which('pkexec'):
+                    cmd = ['pkexec', 'umount', mp]
+                else:
+                    cmd = ['umount', mp]
+                self.queue.put(('log', 'Unmounting: ' + ' '.join(cmd)))
+                rc = self._stream_queue(cmd)
+                rc_all = rc_all or rc
+            self.queue.put(('unmounted', rc_all, d['name']))
+        threading.Thread(target=work, daemon=True).start()
 
     def selected_usb(self):
         row = self.disk_list.get_selected_row()
@@ -1062,6 +1095,12 @@ class InstallerWindow(Adw.ApplicationWindow):
                         self.flash_with_efi(item[1])
                     else:
                         self.toastm('Installer downloaded from GitHub. Now click the big button to flash.')
+                elif item[0] == 'unmounted':
+                    self.refresh_disks()
+                    if item[1] == 0:
+                        self.toastm(f'USB {item[2]} unmounted — ready to flash.')
+                    else:
+                        self.toastm('Unmount failed (exit %d). See log.' % item[1])
                 elif item[0] == 'toast':
                     self.toastm(item[1])
                 elif item[0] == 'done':
