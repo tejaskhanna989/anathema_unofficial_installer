@@ -206,6 +206,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         g = Adw.PreferencesGroup(title='Log')
         self.logbuf = Gtk.TextBuffer()
         tvw = Gtk.TextView(buffer=self.logbuf, editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        self.log_view = tvw
         sw = Gtk.ScrolledWindow(min_content_height=220)
         sw.set_child(tvw)
         g.add(sw)
@@ -223,6 +224,10 @@ class InstallerWindow(Adw.ApplicationWindow):
     def log(self, msg):
         end = self.logbuf.get_end_iter()
         self.logbuf.insert(end, str(msg) + '\n')
+        try:
+            self.log_view.scroll_to_iter(end, 0.0, False, 0.0, 1.0)
+        except Exception:
+            pass
 
     def toastm(self, msg):
         self.toast.add_toast(Adw.Toast.new(str(msg)))
@@ -882,7 +887,9 @@ class InstallerWindow(Adw.ApplicationWindow):
     def extract_pkg(self, pkg):
         self.flow_stage = 'extract'
         dmg = self.cache_dir() / 'SharedSupport.dmg'
-        self.log(f'Unpacking pkg — taking only what is needed (SharedSupport.dmg)…')
+        self.prog.set_fraction(0.30)
+        self.prog.set_text('30.0% — unpacking…')
+        self.log('Unpacking pkg — taking only what is needed (SharedSupport.dmg)…')
         def work():
             rc = self._stream_queue([sys.executable, str(REPO / 'tools/m27/r273/pipeline/xar_member.py'), str(pkg), 'SharedSupport.dmg', '--out', str(dmg)])
             self.queue.put(('pkg_extracted', str(dmg), rc))
@@ -893,6 +900,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.ask_permission('Build loader locally?', 'Allow building the Anathema EFI loader locally with cargo (pkexec will be used if needed)?', self.build_loader)
 
     def build_loader(self):
+        self.prog.set_fraction(0.35)
+        self.prog.set_text('35.0% — building loader…')
         def work():
             cmd = ['cargo', 'build', '--locked', '--release', '-p', 'anathema-xboot', '--target', 'x86_64-unknown-uefi']
             if os.geteuid() != 0 and shutil.which('pkexec'):
@@ -961,6 +970,8 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def build_userland(self):
         self.flow_stage = 'userland'
+        self.prog.set_fraction(0.40)
+        self.prog.set_text('40.0% — building userland…')
         wd = self.cache_dir()
         dmg = wd / 'SharedSupport.dmg'
         work = wd / 'm27pipe'
@@ -989,6 +1000,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         threading.Thread(target=work_fn, daemon=True).start()
 
     def cleanup_both(self, keep_image=None):
+        self.prog.set_fraction(0.95)
+        self.prog.set_text('95.0% — cleaning up…')
         wd = self.cache_dir()
         removed = []
         patterns = [('m27pipe/root27', True), ('m27pipe/payload', True), ('m27pipe/payload.tar', False),
@@ -1009,6 +1022,8 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def qemu_check(self, image):
         self.flow_stage = 'qemu'
+        self.prog.set_fraction(0.98)
+        self.prog.set_text('98.0% — checking in QEMU…')
         def work():
             qemu = shutil.which('qemu-system-x86_64')
             ovmf = None
@@ -1059,11 +1074,24 @@ class InstallerWindow(Adw.ApplicationWindow):
                 if item[0] == 'log':
                     msg = item[1]
                     self.log(msg)
+                    stage = getattr(self, 'flow_stage', None)
+                    caps = {'pkg': 0.30, 'extract': 0.35, 'loader': 0.40, 'userland': 0.85, 'flash': 0.95, 'cleanup': 0.98, 'qemu': 0.99}
                     m = re.search(r'(\d+(?:\.\d+)?)%', msg)
-                    if m:
-                        frac = max(0.05, min(0.99, float(m.group(1)) / 100.0))
+                    if m and stage != 'userland':
+                        pct = float(m.group(1))
+                        if stage == 'pkg':
+                            frac = pct / 100.0 * 0.30
+                        elif stage == 'flash':
+                            frac = 0.85 + min(pct, 100.0) / 100.0 * 0.10
+                        else:
+                            frac = pct / 100.0
+                        self.prog.set_fraction(max(0.0, min(0.99, frac)))
+                        self.prog.set_text(f'{frac * 100:.1f}%')
+                    elif stage in caps:
+                        # Tick +0.1% per log line so the bar always moves while working.
+                        frac = min(caps[stage], self.prog.get_fraction() + 0.001)
                         self.prog.set_fraction(frac)
-                        self.prog.set_text(f"{float(m.group(1)):.0f}%")
+                        self.prog.set_text(f'{frac * 100:.1f}%')
                     low = msg.lower()
                     if any(k in low for k in ('ci run', 'downloading installer', 'not found', '404', 'installer already downloaded')):
                         self.github_row.set_subtitle(msg)
@@ -1148,7 +1176,11 @@ class InstallerWindow(Adw.ApplicationWindow):
                     else:
                         self.toastm('Unmount failed (exit %d). See log.' % item[1])
                 elif item[0] == 'prog':
-                    self.prog.set_fraction(max(0.05, min(0.99, float(item[1]))))
+                    raw = float(item[1])
+                    stage0 = getattr(self, 'flow_stage', None)
+                    frac = raw * 0.30 if stage0 == 'pkg' else raw
+                    self.prog.set_fraction(max(0.0, min(1.0, frac)))
+                    self.prog.set_text(f'{frac * 100:.1f}%')
                 elif item[0] == 'toast':
                     self.toastm(item[1])
                 elif item[0] == 'done':
