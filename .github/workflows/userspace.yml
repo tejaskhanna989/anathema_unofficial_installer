@@ -1,0 +1,88 @@
+name: Build macOS userspace (GitHub)
+
+# Builds the macOS 27.3 userspace APFS container on GitHub and uploads it
+# as the `macos-userspace` artifact (container + EFI loader + CLI). The
+# desktop app's workflow selector can dispatch this file, waits for it,
+# downloads the artifact locally, and flashes it (with the APFS container).
+#
+# Honest limits: GitHub-hosted runners have far less than the ~100 GB this
+# pipeline needs, so the run stops at the free-space preflight unless it
+# runs on a larger/self-hosted runner. Apple downloads require accepting
+# Apple's license (ACCEPT_APPLE_LICENSE below; only dispatch if you agree
+# to Apple's terms for this pre-release software).
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Pipeline mode
+        type: choice
+        options: [no-tahoe, tahoe]
+        default: no-tahoe
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  WORK: ${{ github.workspace }}/m27pipe
+  M27_DMG: apple
+  ACCEPT_APPLE_LICENSE: "1"
+
+jobs:
+  userspace:
+    name: Build macOS 27.3 userspace container
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk space and report it
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc ${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache} || true
+          sudo apt-get clean || true
+          df -h .
+      - name: Install pipeline tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang lld libc++-dev make git curl python3 zstd \
+            libssl-dev qemu-utils qemu-system-x86 ovmf socat netpbm dosfstools mtools dmg2img p7zip-full
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.99.1"
+          targets: x86_64-unknown-uefi
+      - name: Build m27aot runtime objects (sdkfree)
+        run: |
+          mkdir -p "$WORK/prebuilt/rt"
+          cargo run --locked --release --manifest-path tools/m27/aot/Cargo.toml -- --build-rt "$WORK/prebuilt/rt" --sdkfree
+      - name: Fetch and extract KDK 26C5056a
+        run: |
+          cargo build --locked --release -p anathema-media
+          M=target/release/anathema-media
+          KDK_DIR=${KDK_DIR:-"$WORK/kdk"}
+          dmg=$("$M" kdk fetch 26C5056a --out "$KDK_DIR")
+          "$M" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files"
+      - name: Build macOS 27.3 userspace container (pipeline)
+        env:
+          KDK_DIR: ${{ github.workspace }}/m27pipe/kdk
+        run: bash tools/m27/r273/pipeline/min50gb.sh "${{ inputs.mode }}"
+      - name: Build EFI loader and CLI for the artifact
+        run: |
+          cargo build --locked --release -p anathema-xboot --target x86_64-unknown-uefi
+          cargo build --locked --release -p anathema-setup --bin anathema-linux-install
+      - name: Stage userspace artifact
+        run: |
+          stage=stage/macos-userspace
+          mkdir -p "$stage"
+          container=$(find "$WORK" -maxdepth 3 -name '*.container.img' | head -1)
+          echo "container: $container"
+          cp "$container" "$stage/"
+          cp target/x86_64-unknown-uefi/release/anathema-xboot.efi "$stage/"
+          cp target/release/anathema-linux-install "$stage/"
+          ls -lh "$stage"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-userspace
+          if-no-files-found: error
+          retention-days: 7
+          path: stage/macos-userspace

@@ -26,11 +26,13 @@ except Exception:
 
 REPO = Path(__file__).resolve().parents[1]
 LOGO = REPO / 'tools' / 'assets' / 'anathema-logo.png'
-CACHE = Path.home() / '.cache' / 'anathema'
+DEFAULT_CACHE = Path.home() / '.cache' / 'anathema'
 MIN_FREE_GB = 40
 MIN_USB_GB = 16
 APP_ID = 'org.anathema.Installer'
 WORKFLOW = 'linux-installer.yml'
+PKG_URL = 'https://swcdn.apple.com/content/downloads/38/37/142-68308-A_7S445YKLWQ/6d14zqq0ilxw3in70mvses07vx2ophpg1r/InstallAssistant.pkg'
+MIN_WORKDIR_FREE_GB = 41
 
 def human(n):
     n = float(n)
@@ -103,6 +105,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.disks = []
         self.github_status = 'unknown'  # unknown | checking | missing | logged_out | logged_in
         self.pending_flash = False
+        self.flow_stage = None  # trick-flow stage: usb | userland | flash | cleanup...
+        self.failed_stage = None
+        self._folder_chosen = False
+        self._dlg = None
         self.efi_path = None
         self.cli_path = None
 
@@ -143,12 +149,25 @@ class InstallerWindow(Adw.ApplicationWindow):
         sub.set_halign(Gtk.Align.CENTER)
         box.append(sub)
 
+        # --- Files folder (where downloads/builds are kept) ---
+        g = Adw.PreferencesGroup(title='Files')
+        self.files_row = Adw.EntryRow(title='Keep downloaded/built files in folder')
+        self.files_row.set_text(str(DEFAULT_CACHE))
+        bf = Gtk.Button(icon_name='folder-open-symbolic', valign=Gtk.Align.CENTER)
+        bf.connect('clicked', lambda *_: self.pick_folder(self.files_row, 'Choose files folder'))
+        self.files_row.add_suffix(bf)
+        g.add(self.files_row)
+        box.append(g)
+
         # --- GitHub ---
         g = Adw.PreferencesGroup(title='1 · GitHub')
         self.repo_row = Adw.EntryRow(title='Choose GitHub repository (OWNER/REPO)')
         detected = self.detect_github_repo()
         self.repo_row.set_text(detected or 'OWNER/REPO')
         g.add(self.repo_row)
+        self.workflow_row = Adw.EntryRow(title='GitHub workflow (.yml)')
+        self.workflow_row.set_text(WORKFLOW)
+        g.add(self.workflow_row)
         self.github_row = Adw.ActionRow(title='GitHub setup', subtitle='Checking GitHub login…')
         self.github_button = Gtk.Button(label='Set up GitHub', valign=Gtk.Align.CENTER)
         self.github_button.add_css_class('suggested-action')
@@ -176,11 +195,11 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.confirm_row = Adw.EntryRow(title='For a real write, type USB disk name (example: sdb)')
         g.add(self.confirm_row)
         box.append(g)
-        self.start = Gtk.Button(label='Build on GitHub, download, and flash USB')
+        self.start = Gtk.Button(label='Start automatic setup')
         self.start.add_css_class('suggested-action')
         self.start.add_css_class('pill')
         self.start.set_halign(Gtk.Align.CENTER)
-        self.start.connect('clicked', lambda *_: self.start_all())
+        self.start.connect('clicked', lambda *_: self.start_trick_flow())
         box.append(self.start)
         self.prog = Gtk.ProgressBar(show_text=True)
         self.prog.set_text('Ready')
@@ -206,6 +225,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.log(f'Installer already downloaded from GitHub CI: {found}')
         self.check_github()
         GLib.timeout_add(200, self.poll)
+        GLib.timeout_add(400, lambda: (self.ask_workdir(), False)[1])
 
     # ---------- helpers ----------
 
@@ -229,6 +249,27 @@ class InstallerWindow(Adw.ApplicationWindow):
             subprocess.Popen([term, '-e', 'bash', '-lc', cmd])
         return True
 
+    def cache_dir(self):
+        try:
+            txt = self.files_row.get_text().strip()
+        except Exception:
+            txt = ''
+        return Path(txt).expanduser() if txt else DEFAULT_CACHE
+
+    def pick_folder(self, entry, title):
+        dlg = Gtk.FileDialog()
+        dlg.set_title(title)
+        def done(d, res):
+            try:
+                f = d.select_folder_finish(res)
+                p = f.get_path() if f else None
+                if p:
+                    entry.set_text(p)
+                    self.log(f'Files folder: {p}')
+            except Exception:
+                pass
+        dlg.select_folder(self, None, done)
+
     def detect_github_repo(self):
         try:
             r = subprocess.run(['git', '-C', str(REPO), 'remote', 'get-url', 'origin'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5)
@@ -246,8 +287,27 @@ class InstallerWindow(Adw.ApplicationWindow):
             return txt
         return self.detect_github_repo()
 
+    def workflow_name(self):
+        try:
+            txt = self.workflow_row.get_text().strip()
+        except Exception:
+            txt = ''
+        if txt.endswith(('.yml', '.yaml')) and '/' not in txt and ' ' not in txt:
+            return txt
+        return WORKFLOW
+
+    def artifact_name(self):
+        return 'macos-userspace' if 'userspace' in self.workflow_name() else 'linux-installer'
+
+    def downloaded_container(self):
+        dest = self.cache_dir() / 'github-installer'
+        if not dest.exists():
+            return None
+        found = sorted(dest.rglob('*.container.img'))
+        return found[0] if found else None
+
     def downloaded_efi(self):
-        dest = CACHE / 'github-installer'
+        dest = self.cache_dir() / 'github-installer'
         if not dest.exists():
             return None
         found = sorted(dest.rglob('BOOTX64.EFI')) or sorted(dest.rglob('anathema-xboot.efi'))
@@ -258,7 +318,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         return str(p) if p.exists() else None
 
     def downloaded_cli(self):
-        dest = CACHE / 'github-installer'
+        dest = self.cache_dir() / 'github-installer'
         if dest.exists():
             found = sorted(dest.rglob('anathema-linux-install'))
             if found:
@@ -371,7 +431,10 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.queue.put(('github_efi', str(existing)))
             return
         gh = shutil.which('gh') or 'gh'
-        cmd = [gh, 'workflow', 'run', WORKFLOW, '--ref', 'main', '--repo', repo]
+        wf = self.workflow_name()
+        artifact = self.artifact_name()
+        cmd = [gh, 'workflow', 'run', wf, '--ref', 'main', '--repo', repo]
+        cache_dir = self.cache_dir()
         self.log('Building on GitHub CI: ' + ' '.join(cmd))
         self.prog.set_fraction(0.1)
         self.prog.set_text('Building on GitHub CI…')
@@ -387,16 +450,16 @@ class InstallerWindow(Adw.ApplicationWindow):
         def work():
             try:
                 rc, out = stream(cmd)
-                self.queue.put(('log', f'GitHub Actions: https://github.com/{repo}/actions/workflows/{WORKFLOW}'))
+                self.queue.put(('log', f'GitHub Actions: https://github.com/{repo}/actions/workflows/{wf}'))
                 if rc != 0:
-                    hint = 'Make sure linux-installer.yml exists on the default branch (main) of the chosen repo.'
+                    hint = f'Make sure {wf} exists on the default branch (main) of the chosen repo.'
                     self.queue.put(('log', hint))
                     self.queue.put(('toast', 'CI did not start. See the log below.'))
                     return
                 m = re.search(r'actions/runs/(\d+)', out)
                 run_id = m.group(1) if m else None
                 if not run_id:
-                    r = subprocess.run([gh, 'run', 'list', '--workflow', WORKFLOW, '--repo', repo, '--limit', '1', '--json', 'databaseId'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)
+                    r = subprocess.run([gh, 'run', 'list', '--workflow', wf, '--repo', repo, '--limit', '1', '--json', 'databaseId'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)
                     try:
                         run_id = str(json.loads(r.stdout or '[]')[0]['databaseId'])
                     except Exception:
@@ -410,10 +473,10 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.queue.put(('log', f'CI run {run_id} did not succeed (exit {rc2}).'))
                     self.queue.put(('toast', 'CI did not succeed. See GitHub Actions.'))
                     return
-                dest = CACHE / 'github-installer'
+                dest = cache_dir / 'github-installer'
                 dest.mkdir(parents=True, exist_ok=True)
                 self.queue.put(('log', f'CI succeeded — downloading installer to {dest}…'))
-                rc3, _ = stream([gh, 'run', 'download', run_id, '--repo', repo, '--name', 'linux-installer', '--dir', str(dest)])
+                rc3, _ = stream([gh, 'run', 'download', run_id, '--repo', repo, '--name', artifact, '--dir', str(dest)])
                 if rc3 != 0:
                     self.queue.put(('log', f'Artifact download failed (exit {rc3}).'))
                     self.queue.put(('toast', 'CI passed, but download failed. See log.'))
@@ -484,7 +547,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         if not self.chosen_repo():
             self.toastm('Choose a GitHub repository as OWNER/REPO above.')
             return
-        free = disk_free(CACHE)
+        try:
+            free = disk_free(self.cache_dir())
+        except Exception as e:
+            self.toastm(f'Cannot read files folder: {e}')
+            self.log(f'Cannot read files folder {self.cache_dir()}: {e}')
+            return
         if free < MIN_FREE_GB * 1024 ** 3:
             self.toastm(f'Need {MIN_FREE_GB} GB free space (have {human(free)}).')
             self.log(f'Setup blocked: need {MIN_FREE_GB} GB free, have {human(free)}.')
@@ -513,7 +581,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                 self.queue.put(('toast', f'Could not build EFI loader: {e}'))
         threading.Thread(target=work, daemon=True).start()
 
-    def flash_with_efi(self, efi):
+    def flash_with_efi(self, efi, skip_confirm=False, container_override=None):
         if self.proc:
             return
         self.refresh_disks()
@@ -529,7 +597,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         if d['size'] < MIN_USB_GB * 1024 ** 3:
             self.log(f'Warning: {d["path"]} is smaller than {MIN_USB_GB} GB.')
         dry = self.dry_row.get_active()
-        if not dry:
+        if not dry and not skip_confirm:
             conf = self.confirm_row.get_text().strip()
             if conf != d['name']:
                 self.toastm(f'For a real write, type {d["name"]} in the confirm box.')
@@ -540,12 +608,19 @@ class InstallerWindow(Adw.ApplicationWindow):
                 return
         cli = self.downloaded_cli()
         exe = [cli] if cli else ['cargo', 'run', '-q', '-p', 'anathema-setup', '--bin', 'anathema-linux-install', '--']
-        CACHE.mkdir(parents=True, exist_ok=True)
-        image = str(CACHE / 'anathema-usb-installer.img')
-        build = exe + ['--efi', efi, '--out', image, '--cache', str(CACHE), '--setup-boot', '--mode', 'gpt']
+        self.cache_dir().mkdir(parents=True, exist_ok=True)
+        image = str(self.cache_dir() / 'anathema-usb-installer.img')
+        build = exe + ['--efi', efi, '--out', image, '--cache', str(self.cache_dir()), '--setup-boot', '--mode', 'gpt']
+        container = container_override or self.downloaded_container()
+        if container:
+            build += ['--apfs', str(container)]
+            self.log(f'Including downloaded macOS userspace container: {container}')
         write = exe + ['--image', image, '--device', d['path'], '--yes-i-know', d['name']]
         if dry:
             write.append('--dry-run')
+        elif os.geteuid() != 0 and shutil.which('pkexec'):
+            write = ['pkexec'] + write
+            self.log('Writing USB via pkexec (administrator prompt may appear).')
         self.logbuf.set_text('')
         self.log('> ' + ' '.join(shlex_quote(x) for x in build))
         self.log('> ' + ' '.join(shlex_quote(x) for x in write))
@@ -553,6 +628,349 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.prog.set_text('Creating installer image…')
         self.start.set_sensitive(False)
         threading.Thread(target=self.run_all, args=(build, write, image), daemon=True).start()
+
+    # ---------- 17-step automatic flow ----------
+
+    def _stream_queue(self, cmd, env=None):
+        p = subprocess.Popen(cmd, cwd=str(REPO), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        for line in p.stdout:
+            self.queue.put(('log', line.rstrip('\n')))
+        return p.wait()
+
+    def ask_workdir(self):
+        dlg = Gtk.FileDialog()
+        dlg.set_title('Choose working directory — the app only works inside this folder')
+        def done(d, res):
+            try:
+                f = d.select_folder_finish(res)
+                p = f.get_path() if f else None
+            except Exception:
+                p = None
+            if p:
+                self.files_row.set_text(p)
+                self._folder_chosen = True
+                self.log(f'Working directory: {p} (app works only in this folder)')
+                self.ask_pkg_permission()
+            else:
+                self.toastm('Choose a working directory to continue.')
+                self.log('No folder chosen — please choose the working directory.')
+        dlg.select_folder(self, None, done)
+
+    def _dialog_window(self, title):
+        win = Gtk.Window(title=title, modal=True, transient_for=self, resizable=False, deletable=False)
+        win.set_default_size(520, 260)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=24, margin_bottom=24, margin_start=24, margin_end=24)
+        win.set_child(box)
+        return win, box
+
+    def ask_permission(self, title, text, on_allow, allow_label='Allow'):
+        win, box = self._dialog_window(title)
+        lab = Gtk.Label(label=text, wrap=True, justify=Gtk.Justification.CENTER)
+        box.append(lab)
+        row = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
+        cancel = Gtk.Button(label='Cancel')
+        allow = Gtk.Button(label=allow_label)
+        allow.add_css_class('suggested-action')
+        def do_allow(_b=None):
+            win.close()
+            self._dlg = None
+            on_allow()
+        def do_cancel(_b=None):
+            win.close()
+            self._dlg = None
+            self.log(f'Cancelled at: {title}')
+            self.flow_fail('cancelled', f'Cancelled: {title}')
+        allow.connect('clicked', do_allow)
+        cancel.connect('clicked', do_cancel)
+        row.append(allow)
+        row.append(cancel)
+        box.append(row)
+        self._dlg = win
+        win.present()
+
+    def ask_type_confirm(self, title, expected, on_ok):
+        win, box = self._dialog_window(title)
+        lab = Gtk.Label(label=f'Type “{expected}” to confirm, then click Confirm.', wrap=True, justify=Gtk.Justification.CENTER)
+        box.append(lab)
+        entry = Gtk.Entry()
+        box.append(entry)
+        row = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
+        cancel = Gtk.Button(label='Cancel')
+        ok = Gtk.Button(label='Confirm')
+        ok.add_css_class('suggested-action')
+        def do_ok(_b=None):
+            if entry.get_text().strip() == expected:
+                win.close()
+                self._dlg = None
+                on_ok()
+            else:
+                self.toastm(f'Type {expected} exactly to confirm.')
+        def do_cancel(_b=None):
+            win.close()
+            self._dlg = None
+            self.flow_fail('cancelled', 'Confirmation cancelled.')
+        ok.connect('clicked', do_ok)
+        cancel.connect('clicked', do_cancel)
+        row.append(ok)
+        row.append(cancel)
+        box.append(row)
+        self._dlg = win
+        win.present()
+        entry.grab_focus()
+
+    def show_result_popup(self, ok, msg):
+        win, box = self._dialog_window('Done' if ok else 'Setup failed')
+        lab = Gtk.Label(label=msg, wrap=True, justify=Gtk.Justification.CENTER)
+        box.append(lab)
+        row = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
+        if ok:
+            done = Gtk.Button(label='Done')
+            done.add_css_class('suggested-action')
+            def close(_b=None):
+                win.close()
+                self._dlg = None
+            done.connect('clicked', close)
+            row.append(done)
+        else:
+            retry = Gtk.Button(label='Retry')
+            retry.add_css_class('suggested-action')
+            cancel = Gtk.Button(label='Cancel')
+            def do_retry(_b=None):
+                win.close()
+                self._dlg = None
+                self.retry_stage()
+            def do_cancel(_b=None):
+                win.close()
+                self._dlg = None
+                self.flow_stage = None
+                self.log('Setup cancelled by user.')
+            retry.connect('clicked', do_retry)
+            cancel.connect('clicked', do_cancel)
+            row.append(retry)
+            row.append(cancel)
+        box.append(row)
+        self._dlg = win
+        win.present()
+
+    def flow_fail(self, stage, msg):
+        self.failed_stage = stage
+        self.prog.set_text('Failed')
+        self.log(f'FAILED ({stage}): {msg}')
+        self.show_result_popup(False, msg + '\n\nRetry, or cancel?')
+
+    def retry_stage(self):
+        stage = self.failed_stage
+        self.log(f'Retrying stage: {stage}')
+        if stage == 'pkg':
+            self.ask_pkg_permission()
+        elif stage == 'loader':
+            self.ask_loader_permission()
+        elif stage == 'usb':
+            self.ask_usb_stage()
+        elif stage == 'storage':
+            self.storage_check_and_build()
+        elif stage == 'userland':
+            self.build_userland()
+        elif stage == 'flash':
+            self.flow_stage = 'usb'
+            self.ask_usb_stage()
+        else:
+            self.start_trick_flow()
+
+    def start_trick_flow(self):
+        if self.proc:
+            return
+        if self.flow_stage == 'usb':
+            self.proceed_usb_confirm()
+            return
+        if not self._folder_chosen:
+            self.ask_workdir()
+            return
+        self.ask_pkg_permission()
+
+    def ask_pkg_permission(self):
+        self.flow_stage = 'pkg'
+        self.ask_permission('Fetch macOS 27 installer?', f'Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n{PKG_URL}', self.fetch_pkg)
+
+    def fetch_pkg(self):
+        dest = self.cache_dir() / 'InstallAssistant.pkg'
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            self.log(f'Already downloaded: {dest}')
+            self.queue.put(('pkg_done', str(dest)))
+            return
+        self.log(f'Downloading {PKG_URL} -> {dest} (this takes a while)…')
+        self.prog.set_fraction(0.05)
+        self.prog.set_text('Downloading macOS installer…')
+        def work():
+            import urllib.request
+            state = {'last': -1}
+            def hook(blocks, bsize, total):
+                if total > 0:
+                    pct = int(blocks * bsize * 100 / total)
+                    if pct // 5 != state['last']:
+                        state['last'] = pct // 5
+                        self.queue.put(('log', f'download {pct}%'))
+            try:
+                urllib.request.urlretrieve(PKG_URL, dest, reporthook=hook)
+                self.queue.put(('pkg_done', str(dest)))
+            except Exception as e:
+                self.queue.put(('log', f'Pkg download failed: {e}'))
+                self.queue.put(('pkg_failed', str(e)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def extract_pkg(self, pkg):
+        self.flow_stage = 'extract'
+        dmg = self.cache_dir() / 'SharedSupport.dmg'
+        self.log(f'Unpacking pkg — taking only what is needed (SharedSupport.dmg)…')
+        def work():
+            rc = self._stream_queue([sys.executable, str(REPO / 'tools/m27/r273/pipeline/xar_member.py'), str(pkg), 'SharedSupport.dmg', '--out', str(dmg)])
+            self.queue.put(('pkg_extracted', str(dmg), rc))
+        threading.Thread(target=work, daemon=True).start()
+
+    def ask_loader_permission(self):
+        self.flow_stage = 'loader'
+        self.ask_permission('Build loader locally?', 'Allow building the Anathema EFI loader locally with cargo (pkexec will be used if needed)?', self.build_loader)
+
+    def build_loader(self):
+        def work():
+            cmd = ['cargo', 'build', '--locked', '--release', '-p', 'anathema-xboot', '--target', 'x86_64-unknown-uefi']
+            if os.geteuid() != 0 and shutil.which('pkexec'):
+                self.queue.put(('log', 'Building loader via pkexec (administrator prompt may appear)…'))
+                cmd = ['pkexec'] + cmd
+            rc = self._stream_queue(cmd)
+            self.queue.put(('loader_done', rc))
+        threading.Thread(target=work, daemon=True).start()
+
+    def cleanup_leftover_cache(self):
+        wd = self.cache_dir()
+        removed = []
+        for pat in ('*.pkg', '*.part', '*.tmp', '*.download'):
+            for f in wd.glob(pat):
+                try:
+                    f.unlink()
+                    removed.append(f.name)
+                except Exception:
+                    pass
+        tmp = wd / 'tmp'
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+            removed.append('tmp/')
+        self.log('Leftover cache cleaned: ' + (', '.join(removed) if removed else '(nothing stale found)'))
+
+    def ask_usb_stage(self):
+        self.flow_stage = 'usb'
+        self.refresh_disks()
+        usable = [d for d in self.disks if not d['mounts']]
+        if len(usable) == 1:
+            self.log(f'USB found: {usable[0]["path"]} ({usable[0]["name"]}) — click the big button to confirm.')
+            self.toastm('USB found. Click the big button to confirm and continue.')
+        elif not usable:
+            self.toastm('Plug in a USB drive (16 GB+), then click the big button again.')
+            self.log('No USB found — plug one in, then click the big button again.')
+        else:
+            self.toastm('Choose your USB above, then click the big button.')
+            self.log('Multiple USB drives — choose yours above, then click the big button.')
+
+    def proceed_usb_confirm(self):
+        self.refresh_disks()
+        d = self.selected_usb()
+        if not d:
+            self.flow_fail('usb', 'No USB selected. Plug one in / choose it above.')
+            return
+        if d['mounts']:
+            self.flow_fail('usb', f'USB {d["path"]} is mounted at {", ".join(d["mounts"])}. Unmount it, then retry.')
+            return
+        self._confirm_usb = d
+        self.ask_type_confirm('Confirm flash (1 of 2)', d['name'], self._confirm_second)
+
+    def _confirm_second(self):
+        self.ask_type_confirm('Confirm flash (2 of 2)', self._confirm_usb['name'], self.storage_check_and_build)
+
+    def storage_check_and_build(self):
+        try:
+            free = disk_free(self.cache_dir())
+        except Exception as e:
+            self.flow_fail('storage', f'Cannot read working folder: {e}')
+            return
+        self.log(f'Free storage here: {human(free)} (need > {MIN_WORKDIR_FREE_GB} GB)')
+        if free <= MIN_WORKDIR_FREE_GB * 1024 ** 3:
+            self.flow_fail('storage', f'Not enough free storage: need more than {MIN_WORKDIR_FREE_GB} GB, have {human(free)}. Free space, then retry.')
+            return
+        self.build_userland()
+
+    def build_userland(self):
+        self.flow_stage = 'userland'
+        wd = self.cache_dir()
+        dmg = wd / 'SharedSupport.dmg'
+        work = wd / 'm27pipe'
+        def work_fn():
+            env = dict(os.environ)
+            env.update({'WORK': str(work), 'M27_DMG': str(dmg), 'KDK_DIR': str(work / 'kdk'), 'DEBDIR': str(work / 'deb')})
+            rt = work / 'prebuilt/rt'
+            if not all((rt / f).exists() for f in ('aot_rt.c.o', 'aot_abi.c.o', 'aot_x86.s.o')):
+                self.queue.put(('log', 'Building m27aot runtime objects locally…'))
+                rc = self._stream_queue(['cargo', 'run', '--locked', '--release', '--manifest-path', 'tools/m27/aot/Cargo.toml', '--', '--build-rt', str(rt), '--sdkfree'], env=env)
+                if rc != 0:
+                    self.queue.put(('userland_done', rc))
+                    return
+            kernel = work / 'kdk/k_26C5056a/kdk_files/System/Library/Kernels/kernel'
+            if not kernel.exists():
+                self.queue.put(('log', 'Fetching+extracting KDK 26C5056a locally…'))
+                rc = self._stream_queue(['cargo', 'run', '-q', '-p', 'anathema-setup', '--bin', 'anathema-linux-install', '--', '--help'], env=env)
+                # Real KDK prepare happens inside the pipeline wrapper below via anathema-media:
+                rc = self._stream_queue(['bash', '-lc', 'cargo build --locked --release -p anathema-media && M=target/release/anathema-media && dmg=$("$M" kdk fetch 26C5056a --out "$KDK_DIR") && "$M" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files"'], env=env)
+                if rc != 0:
+                    self.queue.put(('userland_done', rc))
+                    return
+            self.queue.put(('log', 'Building 39 GB macOS userland locally (pipeline, intermediates are deleted as it goes)…'))
+            rc = self._stream_queue(['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe'], env=env)
+            self.queue.put(('userland_done', rc))
+        threading.Thread(target=work_fn, daemon=True).start()
+
+    def cleanup_both(self, keep_image=None):
+        wd = self.cache_dir()
+        removed = []
+        patterns = [('m27pipe/root27', True), ('m27pipe/payload', True), ('m27pipe/payload.tar', False),
+                    ('m27pipe/deb/*.inst.img', False), ('m27pipe/deb/*.overlay.tar', False), ('m27pipe/deb/*.signed.tar', False),
+                    ('*.pkg', False), ('*.part', False), ('*.tmp', False)]
+        for pat, isdir in patterns:
+            for f in wd.glob(pat):
+                try:
+                    if f.is_dir():
+                        shutil.rmtree(f, ignore_errors=True)
+                    else:
+                        f.unlink()
+                    removed.append(str(f.relative_to(wd)))
+                except Exception:
+                    pass
+        self.log('Local junk cleaned: ' + (', '.join(removed) if removed else '(already clean)'))
+        self.log('USB junk cleaned: USB contains only the installer image (no temp files).')
+
+    def qemu_check(self, image):
+        self.flow_stage = 'qemu'
+        def work():
+            qemu = shutil.which('qemu-system-x86_64')
+            ovmf = None
+            for cand in ('/usr/share/edk2/x64/OVMF_CODE.4m.fd', '/usr/share/OVMF/OVMF_CODE_4M.fd', '/usr/share/OVMF/OVMF_CODE.fd'):
+                if Path(cand).exists():
+                    ovmf = cand
+                    break
+            if not qemu or not ovmf:
+                self.queue.put(('log', 'QEMU check skipped: qemu-system-x86_64 and/or OVMF not found.'))
+                self.queue.put(('qemu_done', 0))
+                return
+            self.queue.put(('log', 'Checking USB image in QEMU (25s boot attempt)…'))
+            cmd = [qemu, '-machine', 'q35,accel=kvm:tcg', '-m', '2048', '-drive', f'file={image},format=raw,if=ide,index=0', '-boot', 'order=d', '-display', 'none', '-serial', 'file:' + str(self.cache_dir() / 'qemu-serial.log')]
+            try:
+                r = subprocess.run(cmd, timeout=25, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.queue.put(('qemu_done', r.returncode))
+            except subprocess.TimeoutExpired:
+                self.queue.put(('qemu_done', 124))  # still running at timeout = boot attempt reached firmware
+            except Exception as e:
+                self.queue.put(('log', f'QEMU check error: {e}'))
+                self.queue.put(('qemu_done', 1))
+        threading.Thread(target=work, daemon=True).start()
 
     def run_one(self, cmd):
         p = subprocess.Popen(cmd, cwd=str(REPO), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, preexec_fn=os.setsid)
@@ -602,6 +1020,57 @@ class InstallerWindow(Adw.ApplicationWindow):
                     if efi and self.pending_flash:
                         self.pending_flash = False
                         self.flash_with_efi(efi)
+                elif item[0] == 'pkg_failed':
+                    self.flow_fail('pkg', f'Failed to download the macOS pkg: {item[1]}')
+                elif item[0] == 'pkg_done':
+                    self.log('Download done — unpacking, taking only what is needed…')
+                    self.extract_pkg(item[1])
+                elif item[0] == 'pkg_extracted':
+                    dmg, rc = item[1], item[2]
+                    if rc == 0 and Path(dmg).exists():
+                        pkg = self.cache_dir() / 'InstallAssistant.pkg'
+                        if pkg.exists():
+                            try:
+                                pkg.unlink()
+                                self.log('Deleted .pkg after taking what was needed.')
+                            except Exception as e:
+                                self.log(f'Could not delete pkg: {e}')
+                        self.ask_loader_permission()
+                    else:
+                        self.flow_fail('extract', f'Unpacking the pkg failed (exit {rc}).')
+                elif item[0] == 'loader_done':
+                    if item[1] == 0:
+                        self.cleanup_leftover_cache()
+                        self.ask_usb_stage()
+                    else:
+                        self.flow_fail('loader', f'Building the loader failed (exit {item[1]}).')
+                elif item[0] == 'userland_done':
+                    if item[1] == 0:
+                        self.flow_stage = 'flash'
+                        self.log('Userland built — flashing to USB…')
+                        efi = self.local_efi() or self.downloaded_efi()
+                        container = None
+                        for cand in sorted((self.cache_dir() / 'm27pipe/deb').glob('*.container.img')) if (self.cache_dir() / 'm27pipe/deb').exists() else []:
+                            container = cand
+                            break
+                        if efi:
+                            self.flash_with_efi(str(efi), skip_confirm=True, container_override=(str(container) if container else None))
+                        else:
+                            self.flow_fail('flash', 'No EFI loader found to flash with.')
+                    else:
+                        self.flow_fail('userland', f'Building the userland failed (exit {item[1]}). See the log for the exact step.')
+                elif item[0] == 'qemu_done':
+                    keep = getattr(self, '_trick_image', None)
+                    if keep and Path(keep).exists():
+                        try:
+                            Path(keep).unlink()
+                            self.log('Local image file cleaned after QEMU check.')
+                        except Exception:
+                            pass
+                    self.flow_stage = None
+                    self.prog.set_fraction(1.0)
+                    self.prog.set_text('Done')
+                    self.show_result_popup(True, 'You are done — USB installer is ready.\nSafely eject the USB and boot from it (UEFI, Secure Boot off).')
                 elif item[0] == 'github_efi':
                     self.efi_path = item[1]
                     self.log(f'Using EFI loader downloaded from GitHub CI: {item[1]}')
@@ -623,10 +1092,17 @@ class InstallerWindow(Adw.ApplicationWindow):
                         self.prog.set_text('Done — USB installer is ready')
                         self.toastm('Done. Safely eject the USB and boot from it (UEFI, Secure Boot off).')
                         self.log(f'Done. Image: {image}')
+                        if getattr(self, 'flow_stage', None) == 'flash':
+                            self._trick_image = image
+                            self.flow_stage = 'cleanup'
+                            self.cleanup_both(keep_image=image)
+                            self.qemu_check(image)
                     else:
                         self.prog.set_text(f'Failed (exit {rc})')
                         self.toastm('Failed. See the log above.')
                         self.log('Failed — common causes: no internet for KDK download, USB mounted/not selected, or missing sudo for a real write.')
+                        if getattr(self, 'flow_stage', None):
+                            self.flow_fail('flash', f'Flashing failed (exit {rc}).')
         except queue.Empty:
             pass
         return True

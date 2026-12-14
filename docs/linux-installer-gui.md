@@ -22,7 +22,8 @@ The big button does the rest in one click: it uses an already-downloaded EFI if 
 - Linux x86_64, Python 3 with GTK4 + Libadwaita (`python3-gi gir1.2-gtk-4.0 gir1.2-adw-1` on Debian/Ubuntu, `python-gobject gtk4 libadwaita` on Arch)
 - Git + Rust/Cargo only if you want the local-build fallback; the normal path uses the CI-downloaded CLI
 - Internet for GitHub login/CI and for the local pinned-KDK download during the build step
-- **40 GB free** in `~/.cache/anathema` for the KDK download/extraction + image
+- **Files folder setting (top of the app)** — choose where downloads and builds are kept (default `~/.cache/anathema`). The CI artifact (`github-installer/`), the KDK cache, and the built `anathema-usb-installer.img` all live there; the free-space check runs against that folder’s disk.
+- **40 GB free** on the files-folder disk for the KDK download/extraction + image
 - A **16 GB+ USB drive** for flashing (it will be erased on a real write)
 
 ## Honest limits
@@ -30,3 +31,7 @@ The big button does the rest in one click: it uses an already-downloaded EFI if 
 - CI never downloads Apple files and never builds a macOS APFS root image. The pinned Apple KDK (26C5056a, ~1.3 GB) is downloaded **locally** by the CLI during the build step.
 - This app flashes the Anathema boot-files installer (UEFI loader + macOS 27 kernel collection). A full macOS 27 userland/APFS root still needs the pipeline in `tools/m27/r273/pipeline/` and the Apple installer inputs (see `docs/m27-linux.md`).
 - The chosen GitHub repo must contain `.github/workflows/linux-installer.yml` on its default branch.
+
+## Automatic 17-step flow (big button)
+
+Clicking **Start automatic setup** runs, in order: 1) choose working directory (app only works inside it) → 2) permission to fetch `InstallAssistant.pkg` (~19 GB) from Apple CDN → 3) unpack only `SharedSupport.dmg` → 4) delete the `.pkg` → 5) permission to build the loader locally (pkexec if needed) → 6) delete leftover cache → 7) USB choice (unmount if mounted; type disk name twice to confirm) → 8) free-space check (> 41 GB) → 9) build the ~39 GB userland locally via the pipeline → 10) flash pendrive → 11) clean junk on USB + local → 12) QEMU boot check → 13) Done popup, or failure popup with **Retry / Cancel**. The GitHub button remains a separate way to fetch a prebuilt installer bundle from CI.
