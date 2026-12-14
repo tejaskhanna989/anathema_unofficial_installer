@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Anathema USB Installer — GitHub CI based, all-in-one GUI.
+"""Anathema USB Installer — local automatic setup, all-in-one GUI.
 
-One page, one job:
-  1. Set up GitHub CLI (gh) if needed (automatic check on open).
-  2. Choose the GitHub repository (OWNER/REPO, auto-detected from origin).
-  3. GitHub CI builds the installer bundle; the app waits, downloads it,
-     and uses the downloaded EFI loader + CLI.
-  4. Pick a USB drive, click the one big button, and the app builds the
-     boot image (downloading the pinned Apple KDK locally) and flashes
-     the selected USB (dry-run by default).
+One page, one button, no CI:
+  1. Choose a working folder (the app only works inside it).
+  2. With permission, fetch the Apple InstallAssistant.pkg, unpack only
+     SharedSupport.dmg, delete the pkg.
+  3. Build the EFI loader locally (pkexec if needed), clean leftover cache.
+  4. Choose USB, type-confirm twice, check >41 GB free, build the userland
+     locally, flash the pendrive, clean junk, verify in QEMU.
+  5. Done popup — or a failure popup with Cancel / Retry.
 
-Apple macOS files are never downloaded by CI; the KDK download happens
-locally on this PC during the build step.
+All downloads and builds happen locally on this PC.
 """
 import gi, os, subprocess, sys, threading, queue, shutil, signal, re, json
 from pathlib import Path
@@ -144,7 +143,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         h.add_css_class('title-1')
         h.set_halign(Gtk.Align.CENTER)
         box.append(h)
-        sub = Gtk.Label(label='One button: gets the installer (local or GitHub), then flashes your USB.', wrap=True, justify=Gtk.Justification.CENTER)
+        sub = Gtk.Label(label='One button: downloads, builds locally, then flashes your USB.', wrap=True, justify=Gtk.Justification.CENTER)
         sub.add_css_class('dim-label')
         sub.set_halign(Gtk.Align.CENTER)
         box.append(sub)
@@ -159,26 +158,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         g.add(self.files_row)
         box.append(g)
 
-        # --- GitHub ---
-        g = Adw.PreferencesGroup(title='1 · GitHub')
-        self.repo_row = Adw.EntryRow(title='Choose GitHub repository (OWNER/REPO)')
-        detected = self.detect_github_repo()
-        self.repo_row.set_text(detected or 'OWNER/REPO')
-        g.add(self.repo_row)
-        self.workflow_row = Adw.EntryRow(title='GitHub workflow (.yml)')
-        self.workflow_row.set_text(WORKFLOW)
-        g.add(self.workflow_row)
-        self.github_row = Adw.ActionRow(title='GitHub setup', subtitle='Checking GitHub login…')
-        self.github_button = Gtk.Button(label='Set up GitHub', valign=Gtk.Align.CENTER)
-        self.github_button.add_css_class('suggested-action')
-        self.github_button.connect('clicked', lambda *_: self.github_primary())
-        self.github_row.add_suffix(self.github_button)
-        self.github_row.set_activatable_widget(self.github_button)
-        g.add(self.github_row)
-        box.append(g)
-
         # --- USB ---
-        g = Adw.PreferencesGroup(title='2 · Choose USB drive')
+        g = Adw.PreferencesGroup(title='1 · Choose USB drive')
         self.disk_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.disk_list.add_css_class('boxed-list')
         g.add(self.disk_list)
@@ -188,7 +169,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         box.append(ref)
 
         # --- Flash ---
-        g = Adw.PreferencesGroup(title='3 · Flash USB')
+        g = Adw.PreferencesGroup(title='2 · Flash USB')
         self.dry_row = Adw.SwitchRow(title='Dry run (recommended first time)', subtitle='Builds everything but does not erase the USB. Turn off only when ready to write for real.')
         self.dry_row.set_active(True)
         g.add(self.dry_row)
@@ -222,8 +203,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         found = self.downloaded_efi()
         if found:
             self.efi_path = str(found)
-            self.log(f'Installer already downloaded from GitHub CI: {found}')
-        self.check_github()
+            self.log(f'Installer already downloaded: {found}')
         GLib.timeout_add(200, self.poll)
         GLib.timeout_add(400, lambda: (self.ask_workdir(), False)[1])
 
@@ -282,7 +262,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         return None
 
     def chosen_repo(self):
-        txt = self.repo_row.get_text().strip()
+        row = getattr(self, 'repo_row', None)
+        txt = row.get_text().strip() if row is not None else ''
         if txt and txt != 'OWNER/REPO' and re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', txt):
             return txt
         return self.detect_github_repo()
