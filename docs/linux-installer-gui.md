@@ -15,7 +15,7 @@ python3 tools/anathema-linux-installer-gui.py
 3. **Build on GitHub & download** — starts the workflow on the chosen repo, waits for it on GitHub, downloads the `linux-installer` artifact into `~/.cache/anathema/github-installer/`, and uses the downloaded `anathema-xboot.efi` + `anathema-linux-install` CLI.
 4. **Flash USB** — pick a USB drive (a single usable drive is auto-selected), keep **Dry run** on for a first test, and click the big button. A real write requires dry-run off, typing the disk name, and root/sudo.
 
-The big **“Build on GitHub, download, and flash USB”** button does steps 2–4 in one click (after GitHub setup): if no downloaded installer exists yet it runs CI first and continues automatically; if one already exists it goes straight to flashing.
+The big button does the rest in one click: it uses an already-downloaded EFI if present, otherwise a locally built EFI (building it with cargo if missing) — GitHub CI is only a way to fetch prebuilt binaries, never the place where the heavy work happens. GitHub-hosted runners have small disks and cannot download Apple files or run the ~75–100 GB pipeline; all heavy work (KDK download, image build, flashing, and the full APFS pipeline) runs locally on your PC.
 
 ## Requirements
 

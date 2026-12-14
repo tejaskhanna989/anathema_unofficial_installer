@@ -138,7 +138,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         h.add_css_class('title-1')
         h.set_halign(Gtk.Align.CENTER)
         box.append(h)
-        sub = Gtk.Label(label='GitHub CI builds it. This app downloads it and flashes your USB.', wrap=True, justify=Gtk.Justification.CENTER)
+        sub = Gtk.Label(label='One button: gets the installer (local or GitHub), then flashes your USB.', wrap=True, justify=Gtk.Justification.CENTER)
         sub.add_css_class('dim-label')
         sub.set_halign(Gtk.Align.CENTER)
         box.append(sub)
@@ -252,6 +252,10 @@ class InstallerWindow(Adw.ApplicationWindow):
             return None
         found = sorted(dest.rglob('BOOTX64.EFI')) or sorted(dest.rglob('anathema-xboot.efi'))
         return found[0] if found else None
+
+    def local_efi(self):
+        p = REPO / 'target/x86_64-unknown-uefi/release/anathema-xboot.efi'
+        return str(p) if p.exists() else None
 
     def downloaded_cli(self):
         dest = CACHE / 'github-installer'
@@ -485,12 +489,29 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.toastm(f'Need {MIN_FREE_GB} GB free space (have {human(free)}).')
             self.log(f'Setup blocked: need {MIN_FREE_GB} GB free, have {human(free)}.')
             return
-        efi = self.downloaded_efi()
+        efi = self.downloaded_efi() or self.local_efi()
         if efi:
+            self.log(f'Using EFI loader: {efi}')
             self.flash_with_efi(str(efi))
             return
+        # No EFI anywhere yet: build it locally (fast, no CI wait). CI is
+        # only a way to fetch prebuilt binaries on machines without Rust.
         self.pending_flash = True
-        self.run_ci_and_download()
+        self.log('No EFI loader found — building it locally with cargo (no CI wait)…')
+        self.prog.set_fraction(0.1)
+        self.prog.set_text('Building EFI loader locally…')
+        def work():
+            try:
+                p = subprocess.Popen(['cargo', 'build', '--locked', '--release', '-p', 'anathema-xboot', '--target', 'x86_64-unknown-uefi'], cwd=str(REPO), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+                for line in p.stdout:
+                    self.queue.put(('log', line.rstrip('\n')))
+                rc = p.wait()
+                self.queue.put(('log', f'EFI build exit {rc}'))
+                self.queue.put(('local_efi_ready',))
+            except Exception as e:
+                self.queue.put(('log', f'EFI build failed: {e}'))
+                self.queue.put(('toast', f'Could not build EFI loader: {e}'))
+        threading.Thread(target=work, daemon=True).start()
 
     def flash_with_efi(self, efi):
         if self.proc:
@@ -576,6 +597,11 @@ class InstallerWindow(Adw.ApplicationWindow):
                         if self.pending_flash:
                             self.pending_flash = False
                             self.start_all()
+                elif item[0] == 'local_efi_ready':
+                    efi = self.local_efi()
+                    if efi and self.pending_flash:
+                        self.pending_flash = False
+                        self.flash_with_efi(efi)
                 elif item[0] == 'github_efi':
                     self.efi_path = item[1]
                     self.log(f'Using EFI loader downloaded from GitHub CI: {item[1]}')
