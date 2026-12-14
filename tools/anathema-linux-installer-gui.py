@@ -146,6 +146,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.image_path = str(Path.home() / 'anathema-macos27-installer.img')
         self.animate_id = None
         self.github_status = 'unknown'  # unknown | checking | missing | logged_out | logged_in
+        self.building = False
+        self.pending_source = None  # None | 'github' | 'local' (set by the source popup)
+        self.source_dialog = None
+        self._setup_github_started = False
 
         self.toast = Adw.ToastOverlay()
         self.set_content(self.toast)
@@ -191,6 +195,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         root.append(self.stack)
 
         nav = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, margin_start=18, margin_end=18, margin_bottom=16, margin_top=8)
+        self.nav_box = nav
         root.append(nav)
         self.back = Gtk.Button(label='Back')
         self.back.add_css_class('flat')
@@ -206,6 +211,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.refresh_disks()
         self.update_ui()
         self.check_github()  # automatic: no manual “Check” click needed
+        GLib.timeout_add(300, lambda: (self.show_source_dialog(), False)[1])
         GLib.timeout_add(200, self.poll)
         GLib.timeout_add(200, self.logo_tick)
 
@@ -244,7 +250,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         create.add_css_class('suggested-action')
         create.add_css_class('pill')
         create.set_halign(Gtk.Align.CENTER)
-        create.connect('clicked', lambda *_: self.one_click_install())
+        create.connect('clicked', lambda *_: self.show_source_dialog())
         box.append(create)
         g = Adw.PreferencesGroup(title='Before you start')
         for icon, title, desc in [
@@ -594,6 +600,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         if existing:
             self.efi_row.set_text(str(existing[0]))
             self.log(f'Installer already downloaded from GitHub CI: {existing[0]}')
+            self.queue.put(('github_efi', str(existing[0])))
             self.toastm('CI installer already downloaded. Now choose USB and flash.')
             return
         if not repo:
@@ -662,6 +669,110 @@ class InstallerWindow(Adw.ApplicationWindow):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def show_source_dialog(self):
+        # Unclosable chooser popup: the user must pick GitHub or This PC.
+        # This is the single entry to the unified setup flow (2-in-1).
+        if getattr(self, 'source_dialog', None) is not None:
+            return
+        win = Gtk.Window(title='Choose installer source', modal=True, transient_for=self, resizable=False, deletable=False)
+        win.set_default_size(540, 320)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=28, margin_bottom=28, margin_start=28, margin_end=28)
+        h = Gtk.Label(label='Where should the installer come from?')
+        h.add_css_class('title-2')
+        h.set_justify(Gtk.Justification.CENTER)
+        h.set_wrap(True)
+        box.append(h)
+        sub = Gtk.Label(label='GitHub makes a new installer for you and downloads it here. This PC uses the files already on this computer. Choose one to continue.')
+        sub.add_css_class('dim-label')
+        sub.set_wrap(True)
+        sub.set_justify(Gtk.Justification.CENTER)
+        box.append(sub)
+        bgh = Gtk.Button(label='GitHub — make & download a new installer')
+        bgh.add_css_class('suggested-action')
+        bgh.add_css_class('pill')
+        bgh.set_halign(Gtk.Align.CENTER)
+        bgh.connect('clicked', lambda *_: self.choose_github_setup())
+        box.append(bgh)
+        bloc = Gtk.Button(label='This PC — use local files')
+        bloc.add_css_class('pill')
+        bloc.set_halign(Gtk.Align.CENTER)
+        bloc.connect('clicked', lambda *_: self.choose_local_setup())
+        box.append(bloc)
+        win.set_child(box)
+        self.source_dialog = win
+        win.present()
+
+    def close_source_dialog(self):
+        if getattr(self, 'source_dialog', None) is not None:
+            self.source_dialog.close()
+            self.source_dialog = None
+
+    def start_setup_page(self):
+        # Hidden setup screen: steps bar + bottom nav hide, live log shows.
+        self.building = True
+        self.step = 3
+        self.update_ui()
+        if hasattr(self, 'status'):
+            self.status.set_text('Setting up…')
+
+    def prepare_usb(self):
+        self.refresh_disks()
+        usable = [d for d in self.disks if not d['mounts']]
+        if len(usable) == 1:
+            row = self.disk_list.get_row_at_index(self.disks.index(usable[0]))
+            if row is not None:
+                self.disk_list.select_row(row)
+            self.log(f'USB ready: {usable[0]["path"]} ({usable[0]["name"]})')
+            return True
+        self.building = False
+        if not usable:
+            self.toastm('Plug in a USB drive (16 GB+), then click Create installer.')
+            self.log('No usable USB found — plug one in, then click “Create installer”.')
+        else:
+            self.toastm('More than one USB found — choose yours.')
+            self.log('Multiple USB drives found — choose yours, then click “Create installer”.')
+        self.go_to(2)
+        return False
+
+    def choose_github_setup(self):
+        self.close_source_dialog()
+        self.pending_source = 'github'
+        self._setup_github_started = False
+        self.start_setup_page()
+        self.log('Source: GitHub — making a new installer on GitHub CI, then downloading it here…')
+        if self.github_status == 'logged_in':
+            self._setup_github_started = True
+            self.run_github_ci()
+        elif self.github_status == 'checking':
+            self.log('Waiting for the automatic GitHub login check…')
+        else:
+            self.log('GitHub login needed — follow the terminal, then setup continues automatically.')
+            self.setup_github()
+
+    def choose_local_setup(self):
+        self.close_source_dialog()
+        self.pending_source = 'local'
+        self.start_setup_page()
+        self.log('Source: This PC — using local files…')
+        efi = self.efi_row.get_text().strip()
+        if efi and Path(efi).exists():
+            if self.prepare_usb():
+                self.start_build()
+            return
+        self.log('Local EFI loader not found — building it first (cargo, UEFI target)…')
+        def work():
+            try:
+                p = subprocess.Popen(['cargo', 'build', '--locked', '--release', '-p', 'anathema-xboot', '--target', 'x86_64-unknown-uefi'], cwd=str(REPO), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+                for line in p.stdout:
+                    self.queue.put(('log', line.rstrip('\n')))
+                rc = p.wait()
+                self.queue.put(('log', f'EFI build exit {rc}'))
+                self.queue.put(('local_efi_ready',))
+            except Exception as e:
+                self.queue.put(('log', f'EFI build failed: {e}'))
+                self.queue.put(('toast', f'Could not build EFI loader: {e}'))
+        threading.Thread(target=work, daemon=True).start()
+
     # ---------- navigation / logo animation ----------
 
     def go(self, delta):
@@ -694,6 +805,10 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def update_ui(self):
         self.stack.set_visible_child_name(f's{self.step}')
+        setup_mode = self.step == 3 and getattr(self, 'building', False)
+        self.progress_dots.set_visible(not setup_mode)
+        if hasattr(self, 'nav_box'):
+            self.nav_box.set_visible(not setup_mode)
         self.back.set_sensitive(self.step > 0)
         self.next.set_visible(self.step < len(PAGES) - 1)
         self.next.set_label('Create installer' if self.step == 2 else 'Continue')
@@ -940,6 +1055,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             return
         out = self.out_row.get_text().strip()
         self.image_path = out
+        self.building = True
         self.step = 3
         self.update_ui()
         self.start.set_sensitive(False)
@@ -988,6 +1104,8 @@ class InstallerWindow(Adw.ApplicationWindow):
                 if item[0] == 'log':
                     msg = item[1]
                     self.log(msg)
+                    if getattr(self, 'building', False) and hasattr(self, 'status'):
+                        self.status.set_text(msg[:140])
                     low = msg.lower()
                     if hasattr(self, 'github_row') and any(k in low for k in ('ci run', 'ci succeeded', 'downloading installer artifact', 'github actions:', 'not found', '404', 'installer downloaded')):
                         self.github_row.set_subtitle(msg)
@@ -1007,6 +1125,15 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.efi_row.set_text(item[1])
                     self.log(f'Using EFI loader downloaded from GitHub CI: {item[1]}')
                     self.toastm('Installer downloaded from GitHub. Now choose USB and flash.')
+                    if getattr(self, 'pending_source', None) == 'github' and self.step == 3:
+                        self.log('Download done — preparing USB…')
+                        if self.prepare_usb():
+                            self.start_build()
+                elif item[0] == 'local_efi_ready':
+                    if getattr(self, 'pending_source', None) == 'local' and self.step == 3:
+                        self.log('Local EFI ready — preparing USB…')
+                        if self.prepare_usb():
+                            self.start_build()
                 elif item[0] == 'github':
                     self.github_status = item[1]
                     self.update_github_ui(item[2] if len(item) > 2 else '')
@@ -1016,6 +1143,10 @@ class InstallerWindow(Adw.ApplicationWindow):
                         self.toastm('GitHub CLI is not installed. Click “Set up GitHub”.')
                     elif self.github_status == 'logged_out':
                         self.toastm('GitHub is not logged in. Click “Set up GitHub”.')
+                    if getattr(self, 'pending_source', None) == 'github' and self.github_status == 'logged_in' and self.step == 3 and not getattr(self, '_setup_github_started', False):
+                        self._setup_github_started = True
+                        self.log('GitHub login confirmed — starting CI automatically…')
+                        self.run_github_ci()
                 elif item[0] == 'toast':
                     self.toastm(item[1])
                 elif item[0] == 'done':
@@ -1037,6 +1168,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                             '\n'
                             'For errors, use the log on the Install page.'
                         )
+                        self.building = False
                         self.step = 4
                         self.update_ui()
                     else:
@@ -1049,6 +1181,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                             'Common issues: no internet for KDK download, not enough free space (boot-only: 40 GB; full userland: 100 GB), '
                             'USB not selected/unmounted, or missing sudo for real write. Check the log on the Install page.'
                         )
+                        self.building = False
                         self.step = 4
                         self.update_ui()
         except queue.Empty:
