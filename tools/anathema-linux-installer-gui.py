@@ -903,10 +903,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.prog.set_fraction(0.35)
         self.prog.set_text('35.0% — building loader…')
         def work():
+            # No pkexec for cargo: root has no rustup toolchain, so pkexec
+            # makes cargo fail instantly. Building needs no privileges.
             cmd = ['cargo', 'build', '--locked', '--release', '-p', 'anathema-xboot', '--target', 'x86_64-unknown-uefi']
-            if os.geteuid() != 0 and shutil.which('pkexec'):
-                self.queue.put(('log', 'Building loader via pkexec (administrator prompt may appear)…'))
-                cmd = ['pkexec'] + cmd
+            self.queue.put(('log', 'Building loader locally with cargo (as your user)…'))
             rc = self._stream_queue(cmd)
             self.queue.put(('loader_done', rc))
         threading.Thread(target=work, daemon=True).start()
