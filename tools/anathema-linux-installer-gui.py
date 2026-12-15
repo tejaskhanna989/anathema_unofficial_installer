@@ -1264,10 +1264,20 @@ class InstallerWindow(Adw.ApplicationWindow):
             # payload decoder otherwise OOMs on low-RAM machines (exit 137).
             # available_parallelism() respects sched affinity, so taskset -c 0
             # makes every decoder in the pipeline single-threaded.
+            # Low-memory: cap extractor threads in the working copy — its
+            # parallel decoder queues multi-GB decoded blocks and OOMs on
+            # 8 GB machines. Patching the disposable copy only.
+            m27src_main = src / 'tools/m27/r273/pipeline/portable/m27src/src/main.rs'
+            if m27src_main.exists():
+                try:
+                    ms = m27src_main.read_text()
+                    patched = ms.replace('mpsc::sync_channel::<Result<Vec<u8>>>(threads * 2)', 'mpsc::sync_channel::<Result<Vec<u8>>>(1)').replace('.unwrap_or(4).min(8)', '.unwrap_or(4).min(1)')
+                    if patched != ms:
+                        m27src_main.write_text(patched)
+                        self.queue.put(('log', 'Extractor set to single-threaded streaming (low-memory) in working copy.'))
+                except Exception as e:
+                    self.queue.put(('log', f'Could not patch extractor threading: {e}'))
             pipe_cmd = ['bash', str(src_script), 'no-tahoe'] if src_script.exists() else ['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe']
-            if shutil.which('taskset'):
-                self.queue.put(('log', 'Limiting pipeline to 1 CPU core (taskset) to avoid OOM during payload extraction…'))
-                pipe_cmd = ['taskset', '-c', '0'] + pipe_cmd
             rc = self._stream_queue(pipe_cmd, env=env, cwd=src if src_script.exists() else REPO)
             self.queue.put(('userland_done', rc))
         threading.Thread(target=work_fn, daemon=True).start()

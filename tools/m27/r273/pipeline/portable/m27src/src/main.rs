@@ -82,7 +82,7 @@ impl ParPbzm {
         }
         let consumed = Arc::new(AtomicU64::new(12));
         let consumed_bg = consumed.clone();
-        let (out_tx, out_rx) = mpsc::sync_channel::<Result<Vec<u8>>>(threads * 2);
+        let (out_tx, out_rx) = mpsc::sync_channel::<Result<Vec<u8>>>(1);
 
         let handle = std::thread::spawn(move || {
             let mut in_flight: VecDeque<std::thread::JoinHandle<Result<Vec<u8>>>> = VecDeque::new();
@@ -700,7 +700,7 @@ fn cmd_extract_ridiff(
     eprintln!("[ridiff] decoding {}/{} pbzm blocks for {} wanted forks...", needed_indices.len(), blocks.len(), jobs.len());
 
     // Parallel block decode queue (preserve order)
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(1);
     let (tx, rx) = mpsc::sync_channel::<Result<(u64, Vec<u8>)>>(threads * 2);
     let blocks_arc = Arc::new(blocks);
     let needed_arc = Arc::new(needed_indices);
@@ -832,7 +832,7 @@ fn cmd_extract_payload(dmg_path: &Path, out_dir: &Path, meta_out: &Path) -> Resu
     }
 
     fs::create_dir_all(out_dir)?;
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(1);
     let consumed = Arc::new(AtomicU64::new(0));
     let chain = ChainPbzm { pending, total: chunks.len(), cur: None, threads, done: 0, consumed: consumed.clone() };
 
