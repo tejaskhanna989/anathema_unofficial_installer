@@ -83,15 +83,15 @@ def shlex_quote(s):
 def logo_picture(width=144, height=144):
     if LOGO.exists():
         try:
-            pic = Gtk.Picture.new_for_filename(str(LOGO))
-            pic.set_can_shrink(True)
-            pic.set_content_fit(Gtk.ContentFit.CONTAIN)
-            pic.set_size_request(width, height)
-            return pic
+            img = Gtk.Image.new_from_file(str(LOGO))
+            img.set_pixel_size(min(width, height))
+            img.set_hexpand(False)
+            return img
         except Exception:
             pass
     img = Gtk.Image.new_from_icon_name('system-software-install-symbolic')
     img.set_pixel_size(min(width, height))
+    img.set_hexpand(False)
     return img
 
 
@@ -99,15 +99,14 @@ def svg_picture(svg, width=-1, height=-1):
     try:
         data = GLib.Bytes.new(svg.encode('utf-8'))
         tex = Gdk.Texture.new_from_bytes(data)
-        pic = Gtk.Picture.new_for_paintable(tex)
-        pic.set_can_shrink(True)
-        pic.set_content_fit(Gtk.ContentFit.CONTAIN)
-        if width > 0:
-            pic.set_size_request(width, height)
-        return pic
+        img = Gtk.Image.new_from_paintable(tex)
+        img.set_pixel_size(min(width, height) if width > 0 else 72)
+        img.set_hexpand(False)
+        return img
     except Exception:
         img = Gtk.Image.new_from_icon_name('system-software-install-symbolic')
         img.set_pixel_size(72)
+        img.set_hexpand(False)
         return img
 
 USB_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 110"><rect x="55" y="8" width="50" height="18" rx="4" fill="none" stroke="#0a84ff" stroke-width="5"/><rect x="38" y="26" width="84" height="66" rx="14" fill="none" stroke="#0a84ff" stroke-width="5"/><circle cx="80" cy="59" r="13" fill="none" stroke="#0a84ff" stroke-width="5"/><path d="M80 50v18M71 59h18" stroke="#0a84ff" stroke-width="5" stroke-linecap="round"/></svg>"""
@@ -124,7 +123,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.set_default_size(1280, 860)
         try:
             css = Gtk.CssProvider()
-            css.load_from_data(b'@keyframes clickwarn { 0% { background-color: #c01c28; } 50% { background-color: #6e0d16; } 100% { background-color: #c01c28; } } .click-warn { animation: clickwarn 1s linear infinite; } .setup-card { background-color: rgba(251,251,253,0.96); border-radius: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.35); padding: 44px; color: #1d1d1f; } .setup-title { font-size: 30px; font-weight: 700; color: #1d1d1f; } .setup-bg { background: linear-gradient(135deg, #7a6a8a, #3a4a6b); } .setup-continue { background-color: #e8e8ed; color: #1d1d1f; padding: 10px 26px; font-weight: 600; } .setup-skip { color: #0066cc; font-weight: 600; } .tl-btn { min-width: 14px; min-height: 14px; padding: 0; border-radius: 999px; border: none; box-shadow: inset 0 0 3px rgba(0,0,0,0.25); } .tl-close { background-color: #ff5f57; } .tl-min { background-color: #febc2e; } .tl-max { background-color: #28c840; } .setup-card label, .setup-card row, .setup-card entry { color: #1d1d1f; } .log-dark textview, .log-dark textview text { background-color: #1e1e1e; color: #e8e8e8; } .setup-card preferencesgroup list, .setup-card preferencesgroup { background: transparent; } .setup-card preferencesgroup row { background-color: transparent; color: #1d1d1f; border-color: #e3e3e8; } .setup-card entry { background-color: #ffffff; color: #1d1d1f; border: 1px solid #d2d2d7; border-radius: 8px; } .setup-card button { color: #1d1d1f; } .setup-h1 { font-size: 30px; font-weight: 700; color: #1d1d1f; } .setup-h2 { font-size: 24px; font-weight: 700; color: #1d1d1f; } .setup-body { color: #6e6e73; font-size: 15px; }')
+            css.load_from_data(b'.click-warn-a { background-color: #c01c28; } .click-warn-b { background-color: #6e0d16; } .setup-card { background-color: rgba(251,251,253,0.96); border-radius: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.35); padding: 44px; color: #1d1d1f; } .setup-title { font-size: 30px; font-weight: 700; color: #1d1d1f; } .setup-bg { background: linear-gradient(135deg, #7a6a8a, #3a4a6b); } .setup-continue { background-color: #e8e8ed; color: #1d1d1f; padding: 10px 26px; font-weight: 600; } .setup-skip { color: #0066cc; font-weight: 600; } .tl-btn { min-width: 14px; min-height: 14px; padding: 0; border-radius: 999px; border: none; box-shadow: inset 0 0 3px rgba(0,0,0,0.25); } .tl-close { background-color: #ff5f57; } .tl-min { background-color: #febc2e; } .tl-max { background-color: #28c840; } .setup-card label, .setup-card row, .setup-card entry { color: #1d1d1f; } .log-dark textview, .log-dark textview text { background-color: #1e1e1e; color: #e8e8e8; } .setup-card preferencesgroup list, .setup-card preferencesgroup { background: transparent; } .setup-card preferencesgroup row { background-color: transparent; color: #1d1d1f; border-color: #e3e3e8; } .setup-card entry { background-color: #ffffff; color: #1d1d1f; border: 1px solid #d2d2d7; border-radius: 8px; } .setup-card button { color: #1d1d1f; } .setup-h1 { font-size: 30px; font-weight: 700; color: #1d1d1f; } .setup-h2 { font-size: 24px; font-weight: 700; color: #1d1d1f; } .setup-body { color: #6e6e73; font-size: 15px; }')
             Gdk.Display.get_default().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         except Exception:
             pass
@@ -229,13 +228,15 @@ class InstallerWindow(Adw.ApplicationWindow):
 
         self.click_banner = Adw.Banner(title='⚠️ USB write protection is CLICK-ONLY — anyone with access to this PC can flash a USB. Switch back to Type twice in Settings.')
         self.click_banner.set_revealed(False)
-        self.click_banner.add_css_class('click-warn')
+        self.click_banner.add_css_class('click-warn-a')
         card.append(self.click_banner)
 
         self.card_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.card_stack.set_transition_duration(250)
         self.card_stack.set_vexpand(True)
-        card.append(self.card_stack)
+        _clamp = Adw.Clamp(maximum_size=820)
+        _clamp.set_child(self.card_stack)
+        card.append(_clamp)
         self._step_idx = 0
 
         def step_page():
@@ -2028,6 +2029,14 @@ class InstallerWindow(Adw.ApplicationWindow):
         dlg.save(self, None, done)
 
     def poll(self):
+        if hasattr(self, 'click_banner') and self.click_banner.get_revealed():
+            self._flash_on = not getattr(self, '_flash_on', False)
+            if self._flash_on:
+                self.click_banner.add_css_class('click-warn-a')
+                self.click_banner.remove_css_class('click-warn-b')
+            else:
+                self.click_banner.add_css_class('click-warn-b')
+                self.click_banner.remove_css_class('click-warn-a')
         try:
             while True:
                 item = self.queue.get_nowait()
