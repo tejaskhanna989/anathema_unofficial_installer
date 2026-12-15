@@ -157,8 +157,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         bf.connect('clicked', lambda *_: self.pick_folder(self.files_row, 'Choose files folder'))
         self.files_row.add_suffix(bf)
         g.add(self.files_row)
-        self.pkg_row = Adw.ActionRow(title='macOS installer file (.pkg)', subtitle='Not selected — the app will download it when you allow.')
-        bpkg = Gtk.Button(label='Select .pkg…', valign=Gtk.Align.CENTER)
+        self.pkg_row = Adw.ActionRow(title='macOS installer file (.pkg / SharedSupport.dmg)', subtitle='Not selected — the app will download it when you allow.')
+        bpkg = Gtk.Button(label='Select .pkg / .dmg…', valign=Gtk.Align.CENTER)
         bpkg.connect('clicked', lambda *_: self.pick_pkg())
         self.pkg_row.add_suffix(bpkg)
         self.pkg_row.set_activatable_widget(bpkg)
@@ -268,10 +268,11 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def pick_pkg(self):
         dlg = Gtk.FileDialog()
-        dlg.set_title('Select InstallAssistant.pkg')
+        dlg.set_title('Select InstallAssistant.pkg or SharedSupport.dmg')
         filt = Gtk.FileFilter()
         filt.add_pattern('*.pkg')
-        filt.set_name('macOS installer package (*.pkg)')
+        filt.add_pattern('*.dmg')
+        filt.set_name('macOS installer (*.pkg / *.dmg)')
         dlg.set_filters(Gio.ListStore.new(Gtk.FileFilter))
         dlg.get_filters().append(filt)
         def done(d, res):
@@ -842,8 +843,29 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.ask_permission('Fetch macOS 27 installer?', f'Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n{PKG_URL}', self.fetch_pkg)
 
     def fetch_pkg(self):
-        # User-selected .pkg wins over downloading.
+        # User-selected .pkg / SharedSupport.dmg wins over downloading.
         if getattr(self, 'pkg_path', None) and Path(self.pkg_path).exists():
+            sel = Path(self.pkg_path)
+            if sel.suffix.lower() == '.dmg':
+                dest = self.cache_dir() / 'SharedSupport.dmg'
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    same = sel.resolve() == dest.resolve()
+                except Exception:
+                    same = str(sel) == str(dest)
+                if same:
+                    self.log(f'Using selected SharedSupport.dmg: {sel}')
+                    self.queue.put(('pkg_extracted', str(dest), 0))
+                    return
+                self.log(f'Using selected SharedSupport.dmg: {sel} — copying into working folder…')
+                def copy_work():
+                    try:
+                        shutil.copy2(sel, dest)
+                        self.queue.put(('pkg_extracted', str(dest), 0))
+                    except Exception as e:
+                        self.queue.put(('pkg_failed', str(e)))
+                threading.Thread(target=copy_work, daemon=True).start()
+                return
             self.log(f'Using selected installer file: {self.pkg_path}')
             self.queue.put(('pkg_done', str(self.pkg_path)))
             return
