@@ -1136,6 +1136,30 @@ class InstallerWindow(Adw.ApplicationWindow):
             return
         self.build_userland()
 
+    def install_missing_tools(self, missing):
+        pkgmap = {
+            'pacman': {'mmd': 'mtools', 'mcopy': 'mtools', 'mdir': 'mtools', 'mkfs.vfat': 'dosfstools', 'zstd': 'zstd', 'qemu-img': 'qemu-base', 'clang': 'clang', 'cargo': 'rust'},
+            'apt-get': {'mmd': 'mtools', 'mcopy': 'mtools', 'mdir': 'mtools', 'mkfs.vfat': 'dosfstools', 'zstd': 'zstd', 'qemu-img': 'qemu-utils', 'clang': 'clang', 'cargo': 'cargo'},
+            'dnf': {'mmd': 'mtools', 'mcopy': 'mtools', 'mdir': 'mtools', 'mkfs.vfat': 'dosfstools', 'zstd': 'zstd', 'qemu-img': 'qemu-img', 'clang': 'clang', 'cargo': 'cargo'},
+        }
+        mgr = next((m for m in pkgmap if shutil.which(m)), None)
+        if not mgr:
+            self.flow_fail('userland', f'Missing tools ({", ".join(missing)}) and no supported package manager (apt/dnf/pacman) was found. Install them manually, then retry.')
+            return
+        pkgs = sorted({pkgmap[mgr].get(t, t) for t in missing})
+        if mgr == 'pacman':
+            inner = 'pacman -S --needed ' + ' '.join(pkgs)
+        elif mgr == 'apt-get':
+            inner = 'apt-get update && apt-get install -y ' + ' '.join(pkgs)
+        else:
+            inner = 'dnf install -y ' + ' '.join(pkgs)
+        cmd = (['pkexec', 'bash', '-lc', inner] if os.geteuid() != 0 and shutil.which('pkexec') else ['bash', '-lc', inner])
+        self.log(f'Installing missing tools ({mgr}: {" ".join(pkgs)})…')
+        def work():
+            rc = self._stream_queue(cmd)
+            self.queue.put(('tools_installed', rc, ', '.join(missing)))
+        threading.Thread(target=work, daemon=True).start()
+
     def build_userland(self):
         self.set_busy(True)
         self.flow_stage = 'userland'
@@ -1144,9 +1168,18 @@ class InstallerWindow(Adw.ApplicationWindow):
         wd = self.cache_dir()
         dmg = wd / 'SharedSupport.dmg'
         work = wd / 'm27pipe'
+        bundled = REPO / 'usr/bin'
+        def have(t):
+            return shutil.which(t) or (bundled / t).exists()
+        missing = [t for t in ('cargo', 'clang', 'zstd', 'qemu-img', 'mmd', 'mcopy', 'mdir', 'mkfs.vfat') if not have(t)]
+        if missing:
+            self.ask_permission('Install missing build tools?', f'The build needs these tools, which are not on this PC yet:\n\n{", ".join(missing)}\n\nInstall them now with your package manager? Saying no will stop setup.', lambda: self.install_missing_tools(missing), allow_label='Install tools')
+            return
         def work_fn():
             env = dict(os.environ)
-            env.update({'WORK': str(work), 'M27_DMG': str(dmg), 'KDK_DIR': str(work / 'kdk'), 'DEBDIR': str(work / 'deb'), 'MIN_FREE_GB': '40'})
+            env.update({'WORK': str(work), 'M27_DMG': str(dmg), 'KDK_DIR': str(work / 'kdk'), 'DEBDIR': str(work / 'deb'), 'MIN_FREE_GB': '40', 'SKIP_PREFLIGHT': '1'})
+            if bundled.is_dir():
+                env['PATH'] = str(bundled) + os.pathsep + env.get('PATH', '')
             src = self.official_src()
             # Ensure official sources (needed for m27aot + anathema-media in
             # the AppImage, where REPO has no tools/m27/aot crate).
@@ -1376,6 +1409,12 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.prog.set_fraction(1.0)
                     self.prog.set_text('Done')
                     self.show_result_popup(True, 'You are done — USB installer is ready.\n\nNote: the QEMU check is only a sanity check in a VM; it does not prove it will boot on a real PC. Test-boot on the target PC.\nSafely eject the USB and boot from it (UEFI, Secure Boot off).')
+                elif item[0] == 'tools_installed':
+                    if item[1] == 0:
+                        self.log('Tools installed — continuing build…')
+                        self.build_userland()
+                    else:
+                        self.flow_fail('userland', f'Installing missing tools ({item[2]}) failed (exit {item[1]}). Install them manually, then retry.')
                 elif item[0] == 'github_efi':
                     self.efi_path = item[1]
                     self.log(f'Using EFI loader downloaded from GitHub CI: {item[1]}')

@@ -1,3 +1,4 @@
 #!/bin/sh
 ROOT="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+export LD_LIBRARY_PATH="$ROOT/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec python3 "$ROOT/tools/anathema-linux-installer-gui.py" "$@"

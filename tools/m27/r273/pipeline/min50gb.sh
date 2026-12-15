@@ -44,7 +44,7 @@ if [ "$MODE" = "no-tahoe" ]; then
 fi
 
 echo "=== min50gb: mode=$MODE"
-echo "=== 00-preflight"; ./00-preflight.sh
+if [ "${SKIP_PREFLIGHT:-0}" = "1" ]; then echo "=== 00-preflight (skipped by GUI)"; else echo "=== 00-preflight"; ./00-preflight.sh; fi
 
 echo "=== 05-src-portable"; ./05-src-portable.sh
 
