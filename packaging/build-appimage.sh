@@ -41,9 +41,9 @@ bundle_tool zstd
 if command -v mmd >/dev/null; then
   bundle_tool mmd; bundle_tool mcopy; bundle_tool mdir
 else
-  pkgname=$(curl -fsSL https://geo.mirror.pkgbuild.com/core/os/x86_64/ 2>/dev/null | grep -oE 'mtools-[^"]+-x86_64.pkg.tar.zst' | head -1 || true)
+  pkgname=$(curl -fsSL https://geo.mirror.pkgbuild.com/extra/os/x86_64/ 2>/dev/null | grep -oE 'mtools-[^"]+-x86_64.pkg.tar.zst' | head -1 || true)
   if [ -n "$pkgname" ]; then
-    curl -fL -o /tmp/mtools.pkg.tar.zst "https://geo.mirror.pkgbuild.com/core/os/x86_64/$pkgname" || true
+    curl -fL -o /tmp/mtools.pkg.tar.zst "https://geo.mirror.pkgbuild.com/extra/os/x86_64/$pkgname" || true
     rm -rf /tmp/mtools-extract; mkdir -p /tmp/mtools-extract
     tar --zstd -xf /tmp/mtools.pkg.tar.zst -C /tmp/mtools-extract 2>/dev/null || true
     for t in mmd mcopy mdir; do [ -x "/tmp/mtools-extract/usr/bin/$t" ] && cp "/tmp/mtools-extract/usr/bin/$t" "$APP/usr/bin/"; done
