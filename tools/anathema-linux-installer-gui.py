@@ -1526,7 +1526,9 @@ class InstallerWindow(Adw.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=20, margin_bottom=20, margin_start=18, margin_end=18)
         clamp.set_child(box)
         sc.set_child(clamp)
-        win.set_child(sc)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        outer.append(sc)
+        win.set_child(outer)
         sens = []
 
         def group(title):
@@ -1617,8 +1619,21 @@ class InstallerWindow(Adw.ApplicationWindow):
         close_btn = Gtk.Button(label='Close')
         close_btn.add_css_class('suggested-action')
         close_btn.set_halign(Gtk.Align.CENTER)
-        close_btn.connect('clicked', lambda *_: win.close())
-        box.append(close_btn)
+        def do_close(_b=None):
+            self._settings_win = None
+            win.destroy()
+        close_btn.connect('clicked', do_close)
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, halign=Gtk.Align.CENTER, margin_top=10, margin_bottom=14)
+        footer.append(close_btn)
+        outer.append(footer)
+        def on_close_request(w):
+            self._settings_win = None
+            w.destroy()
+            return True
+        win.connect('close-request', on_close_request)
+        keyctl = Gtk.EventControllerKey()
+        keyctl.connect('key-pressed', lambda c, val, code, mods: (do_close(), True)[1] if val == Gdk.KEY_Escape else False)
+        win.add_controller(keyctl)
         if getattr(self, '_busy_flag', False):
             for w in sens:
                 w.set_sensitive(False)
