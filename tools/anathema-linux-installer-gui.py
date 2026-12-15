@@ -1575,7 +1575,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         dropdown(g, 'UDIF cache chunks (memory vs speed)', cache_opts, cache_idx, lambda i: setattr(self, 'pref_cache_chunks', [4, 16, 64][i]))
 
         # USB & Flash
-        g = group('USB & Flash')
+        g = group('USB &amp; Flash')
         switch(g, 'Verify after write', 'Head/tail compare after flashing (recommended).', getattr(self, 'pref_verify', True), lambda v: setattr(self, 'pref_verify', v))
         action(g, 'Eject selected drive', 'Ejects the selected USB drive.', 'Eject', lambda *_: self.eject_selected())
         self._set_usb_info = Adw.ActionRow(title='Selected drive details', subtitle='—')
@@ -1583,7 +1583,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         sens.append(self._set_usb_info)
 
         # Files & Storage
-        g = group('Files & Storage')
+        g = group('Files &amp; Storage')
         action(g, 'Open working folder', str(self.cache_dir()), 'Open', lambda *_: subprocess.Popen(['xdg-open', str(self.cache_dir())]))
         action(g, 'Clean cache now', 'Deletes everything in the working folder except SharedSupport.dmg.', 'Clean…', lambda *_: self.confirm_clean_cache())
         self._set_storage_label = Adw.ActionRow(title='Free space', subtitle='—')
@@ -1591,7 +1591,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         sens.append(self._set_storage_label)
 
         # Log & UI
-        g = group('Log & UI')
+        g = group('Log &amp; UI')
         self._pause_btn = action(g, 'Pause log scrolling', 'Freeze the log view while work continues (progress still updates).', 'Pause', lambda *_: self.toggle_log_pause())
         action(g, 'Copy log', 'Copy the whole log to the clipboard.', 'Copy', lambda *_: self.copy_log())
         action(g, 'Save log to file…', 'Save the log to a text file.', 'Save…', lambda *_: self.save_log())
