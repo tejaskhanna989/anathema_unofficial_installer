@@ -136,6 +136,10 @@ function updateStorageLabel() {
 }
 
 async function proceedUsb() {
+  if ($('imageOnlySw').checked) {
+    appendLog('Image-only mode: skipping USB selection/flash confirmation.');
+    return true;
+  }
   await refreshDisks();
   const d = selectedDisk;
   if (!d) { await showModal({ title: 'No USB selected', text: 'Plug in a USB drive (16 GB+) and select it above.', okLabel: 'OK', cancelLabel: 'Cancel' }); return false; }
@@ -205,7 +209,8 @@ async function cardNext() {
       showPage(3);
       return;
     }
-    if (!pkgPath) {
+    const hasDmg = pkgPath ? true : await window.api.hasDmg().catch(() => false);
+    if (!pkgPath && !hasDmg) {
       const ok = await askPermission('Fetch macOS 27 installer?', `Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n${$('pkgUrlInput').value.trim() || 'https://swcdn.apple.com/content/downloads/38/37/142-68308-A_7S445YKLWQ/6d14zqq0ilxw3in70mvses07vx2ophpg1r/InstallAssistant.pkg'}`, 'Allow');
       if (!ok) return;
     }
@@ -243,7 +248,7 @@ $('backBtn').addEventListener('click', () => { if (!running) showPage(step - 1);
 $('skipBtn').addEventListener('click', () => {
   if (running) return;
   if (step === 0) showPage(1);
-  else if (step === 1) showPage(3);
+  else if (step === 1) showPage(2);
 });
 $('selectPkgBtn').addEventListener('click', pickPkg);
 $('transferSw').addEventListener('change', (e) => { if (e.target.checked && !transferPath) pickTransfer(); });

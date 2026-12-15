@@ -490,6 +490,7 @@ ipcMain.handle('list-disks', () => listDisks());
 ipcMain.handle('start-flow', (_e, cfg) => startFlow(cfg));
 ipcMain.handle('open-folder', () => { shell.openPath(WORKDIR); return true; });
 ipcMain.handle('workdir', () => WORKDIR);
+ipcMain.handle('has-dmg', () => fs.existsSync(path.join(WORKDIR, 'SharedSupport.dmg')));
 ipcMain.handle('select-files', async (_e, kind) => {
   const filters = kind === 'transfer'
     ? [{ name: 'Installer image / container', extensions: ['img'] }]

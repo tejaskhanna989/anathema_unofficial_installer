@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   listDisks: () => ipcRenderer.invoke('list-disks'),
   workdir: () => ipcRenderer.invoke('workdir'),
+  hasDmg: () => ipcRenderer.invoke('has-dmg'),
   startFlow: (cfg) => ipcRenderer.invoke('start-flow', cfg),
   pkexecConfirm: () => ipcRenderer.invoke('pkexec-confirm'),
   eject: (dev) => ipcRenderer.invoke('eject', dev),

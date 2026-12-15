@@ -63,3 +63,20 @@ select { font-size: 14px; padding: 7px 10px; border-radius: 8px; border: 1px sol
 .modal-card .text-input { width: 100%; margin: 10px 0; }
 .center-row { display: flex; gap: 10px; justify-content: center; margin-top: 16px; }
 #banner { animation: blink 1s linear infinite; }
+
+@keyframes fadeUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes cardIn { from { opacity: 0; transform: scale(0.96) translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes floaty { from { transform: translateY(0); } to { transform: translateY(-5px); } }
+#card { animation: cardIn 0.45s ease both; }
+.page.active { animation: fadeUp 0.35s ease both; }
+.page.active > * { animation: fadeUp 0.4s ease both; }
+.page.active > *:nth-child(2) { animation-delay: 0.05s; }
+.page.active > *:nth-child(3) { animation-delay: 0.10s; }
+.page.active > *:nth-child(4) { animation-delay: 0.15s; }
+.page.active > *:nth-child(5) { animation-delay: 0.20s; }
+.page.active > *:nth-child(6) { animation-delay: 0.25s; }
+.step-icon { animation: floaty 3s ease-in-out infinite alternate; }
+.pill-btn, .continue-btn { transition: transform 0.15s, box-shadow 0.15s; }
+.pill-btn:hover:not(:disabled), .continue-btn:hover:not(:disabled) { transform: scale(1.04); box-shadow: 0 4px 14px rgba(0,0,0,0.18); }
+.tl:hover { filter: brightness(1.18); }
+#bg { will-change: filter; }
