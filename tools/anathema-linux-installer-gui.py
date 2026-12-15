@@ -100,6 +100,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         super().__init__(application=app)
         self.set_title('Anathema Unofficial Linux Installer')
         self.set_default_size(980, 860)
+        try:
+            css = Gtk.CssProvider()
+            css.load_from_data(b'@keyframes clickwarn { 0% { background-color: #c01c28; } 50% { background-color: #6e0d16; } 100% { background-color: #c01c28; } } .click-warn { animation: clickwarn 1s linear infinite; }')
+            Gdk.Display.get_default().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        except Exception:
+            pass
         self.proc = None
         self.queue = queue.Queue()
         self.disks = []
@@ -217,6 +223,11 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.unmount_button.connect('clicked', lambda *_: self.unmount_selected())
         row.append(self.unmount_button)
         box.append(row)
+
+        self.click_banner = Adw.Banner(title='⚠️ USB write protection is CLICK-ONLY — anyone with access to this PC can flash a USB. Switch back to Type twice in Settings.')
+        self.click_banner.set_revealed(False)
+        self.click_banner.add_css_class('click-warn')
+        box.append(self.click_banner)
 
         # --- Flash ---
         g = Adw.PreferencesGroup(title='2 · Flash USB')
@@ -1191,6 +1202,59 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.toastm('Choose your USB above, then click Start again.')
             self.log('Multiple USB drives — choose yours above, then click Start again.')
 
+    def apply_confirm_mode(self, idx):
+        modes = ['twice', 'once', 'click']
+        want = modes[max(0, min(idx, 2))]
+        cur = getattr(self, 'pref_confirm', 'twice')
+        if want == cur:
+            return
+        if want != 'click':
+            self.pref_confirm = want
+            if hasattr(self, 'click_banner'):
+                self.click_banner.set_revealed(False)
+            self.log(f'Flash confirmation strictness: {want}.')
+            return
+        # Switching TO click-only: danger warning first, then pkexec x2.
+        self._confirm_prev = cur
+        win, box = self._dialog_window('⚠️ Click-only is dangerous')
+        lab = Gtk.Label(label='Click-only removes typed confirmation.\n\nAnyone who can touch this PC — a stranger, a visitor, or malware running as your user — could flash or erase a USB with one click.\n\nRecommended: keep “Type twice”.\n\nContinue anyway? You will be asked for your password twice (pkexec, nothing is executed) to enable this.', wrap=True, justify=Gtk.Justification.CENTER)
+        box.append(lab)
+        row = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
+        cancel = Gtk.Button(label='Cancel — keep protection')
+        cont = Gtk.Button(label='Continue anyway')
+        cont.add_css_class('destructive-action')
+        def do_continue(_b=None):
+            win.close()
+            self._dlg = None
+            self.set_busy(True)
+            self.log('Click-only requested — confirming with your password twice (pkexec, nothing executed)…')
+            def work():
+                if not shutil.which('pkexec'):
+                    self.queue.put(('log', 'pkexec not found — cannot confirm click-only mode.'))
+                    self.queue.put(('click_pkexec_done', 1))
+                    return
+                rc = 0
+                for n in (1, 2):
+                    self.queue.put(('log', f'Password confirmation {n}/2 (pkexec)…'))
+                    rc = self._stream_queue(['pkexec', 'true'])
+                    if rc != 0:
+                        break
+                self.queue.put(('click_pkexec_done', rc))
+            threading.Thread(target=work, daemon=True).start()
+        def do_cancel(_b=None):
+            win.close()
+            self._dlg = None
+            if hasattr(self, '_confirm_dd'):
+                self._confirm_dd.set_selected({'twice': 0, 'once': 1, 'click': 2}.get(cur, 0))
+            self.log('Click-only cancelled — previous confirmation mode kept.')
+        cont.connect('clicked', do_continue)
+        cancel.connect('clicked', do_cancel)
+        row.append(cont)
+        row.append(cancel)
+        box.append(row)
+        self._dlg = win
+        win.present()
+
     def proceed_usb_confirm(self):
         self.refresh_disks()
         d = self.selected_usb()
@@ -1599,7 +1663,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         switch(g, 'Auto-close on success', 'Close the app after the Done popup is dismissed.', getattr(self, 'pref_autoclose', False), lambda v: setattr(self, 'pref_autoclose', v))
         conf_opts = ['Type twice', 'Type once', 'Click only']
         conf_idx = {'twice': 0, 'once': 1, 'click': 2}.get(getattr(self, 'pref_confirm', 'twice'), 0)
-        dropdown(g, 'Flash confirmation strictness', conf_opts, conf_idx, lambda i: setattr(self, 'pref_confirm', ['twice', 'once', 'click'][i]))
+        self._confirm_dd = dropdown(g, 'Flash confirmation strictness', conf_opts, conf_idx, lambda i: self.apply_confirm_mode(i))
 
         # Advanced
         g = group('Advanced')
@@ -1907,6 +1971,19 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.log(f'Cache cleaned: {item[2]} item(s), ~{human(item[1])} freed.')
                     if getattr(self, '_settings_win', None) is not None:
                         self.update_settings_info()
+                elif item[0] == 'click_pkexec_done':
+                    self.set_busy(False)
+                    if item[1] == 0:
+                        self.pref_confirm = 'click'
+                        if hasattr(self, 'click_banner'):
+                            self.click_banner.set_revealed(True)
+                        self.log('⚠️ Click-only ENABLED (confirmed twice with password). Red warning bar is showing.')
+                        self.toastm('Click-only enabled — red warning bar is showing. Anyone at this PC can flash a USB.')
+                    else:
+                        if hasattr(self, '_confirm_dd'):
+                            self._confirm_dd.set_selected({'twice': 0, 'once': 1, 'click': 2}.get(getattr(self, 'pref_confirm', 'twice'), 0))
+                        self.log('Password confirmation failed — click-only NOT enabled (previous mode kept).')
+                        self.toastm('Click-only NOT enabled — password confirmation failed.')
                 elif item[0] == 'toast':
                     self.toastm(item[1])
                 elif item[0] == 'done':
