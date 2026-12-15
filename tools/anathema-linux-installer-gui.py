@@ -31,7 +31,7 @@ MIN_FREE_GB = 40
 MIN_USB_GB = 16
 APP_ID = 'org.anathema.Installer'
 WORKFLOW = 'linux-installer.yml'
-PKG_URL = 'https://swcdn.apple.com/content/downloads/14/21/142-81311-A_95T7MUXHJI/cs1e1tighchvfvkr9nds7jeljkl08cf1e5/InstallAssistant.pkg'
+PKG_URL = 'https://swcdn.apple.com/content/downloads/38/37/142-68308-A_7S445YKLWQ/6d14zqq0ilxw3in70mvses07vx2ophpg1r/InstallAssistant.pkg'
 MIN_WORKDIR_FREE_GB = 40
 
 def human(n):
