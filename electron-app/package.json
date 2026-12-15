@@ -1,6 +1,6 @@
 {
   "name": "anathema-unofficial-linux-installer",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Anathema Unofficial Linux Installer — downloads, builds locally, flashes USB",
   "main": "main.js",
   "author": "Anathema Unofficial Linux Installer contributors",

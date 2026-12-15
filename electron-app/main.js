@@ -288,7 +288,7 @@ async function startFlow(cfg) {
       } else {
         log(`Using selected installer file: ${sel}`);
         progress(25, '25.0% — unpacking…', 30);
-        const xar = path.join(__dirname, 'resources/tools/m27/r273/pipeline/xar_member.py');
+        const xar = resPath('tools', 'm27', 'r273', 'pipeline', 'xar_member.py');
         if (!fs.existsSync(xar)) throw new Error(`Pipeline extractor not found: ${xar}`);
         const rc = await run('python3', [xar, sel, 'SharedSupport.dmg', '--out', workDmg]);
         if (rc !== 0) throw new Error(`Unpacking the pkg failed (exit ${rc}). ${lastError}`);
@@ -303,7 +303,7 @@ async function startFlow(cfg) {
       const rc = await run('curl', ['-fL', '-o', dest, url]);
       if (rc !== 0) throw new Error(`Pkg download failed (exit ${rc}). ${lastError}`);
       progress(30, '30.0% — unpacking…', 35);
-      const xar = path.join(__dirname, 'resources/tools/m27/r273/pipeline/xar_member.py');
+      const xar = resPath('tools', 'm27', 'r273', 'pipeline', 'xar_member.py');
       const rc2 = await run('python3', [xar, dest, 'SharedSupport.dmg', '--out', workDmg]);
       if (rc2 !== 0) throw new Error(`Unpacking the pkg failed (exit ${rc2}). ${lastError}`);
       try { fs.unlinkSync(dest); log('Deleted .pkg after taking what was needed.'); } catch {}
@@ -346,7 +346,8 @@ async function startFlow(cfg) {
     // Official sources + runtime objects + KDK
     const src = await ensureOfficialSrc(cfg);
     const work = path.join(WORKDIR, 'm27pipe');
-    const env = { ...process.env, WORK: work, M27_DMG: workDmg, KDK_DIR: path.join(work, 'kdk'), DEBDIR: path.join(work, 'deb'), MIN_FREE_GB: '40', SKIP_PREFLIGHT: cfg.skipPreflight ? '1' : '0', RUSTUP_TOOLCHAIN: '1.99.1', AOT_DIR: path.join(src, 'tools/m27/aot') };
+    const kdkDir = path.join(work, 'kdk');
+    const env = { ...process.env, WORK: work, M27_DMG: workDmg, KDK_DIR: kdkDir, DEBDIR: path.join(work, 'deb'), MIN_FREE_GB: '40', SKIP_PREFLIGHT: cfg.skipPreflight ? '1' : '0', RUSTUP_TOOLCHAIN: '1.99.1', AOT_DIR: path.join(src, 'tools/m27/aot') };
     const rtDir = path.join(work, 'prebuilt/rt');
     if (!['aot_rt.c.o', 'aot_abi.c.o', 'aot_x86.s.o'].every((f) => fs.existsSync(path.join(rtDir, f)))) {
       log('Building m27aot runtime objects locally…');
@@ -360,12 +361,15 @@ async function startFlow(cfg) {
     const kernel = path.join(work, 'kdk/k_26C5056a/kdk_files/System/Library/Kernels/kernel');
     if (!fs.existsSync(kernel)) {
       log('Fetching+extracting KDK 26C5056a locally…');
-      const bashCmd = 'cargo +1.99.1 build --locked --release -p anathema-media && M=target/release/anathema-media && dmg=$("$M" kdk fetch 26C5056a --out "$KDK_DIR") && "$M" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files"';
+      const bashCmd = 'cargo +1.99.1 build --locked --release -p anathema-media && M=target/release/anathema-media && dmg=$("$M" kdk fetch 26C5056a --out "$KDK_DIR") && "$M" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files" && rm -f "$dmg" && echo Deleted-KDK-dmg-after-extraction';
       const rc = await run('bash', ['-lc', bashCmd], { cwd: src, env });
       if (rc !== 0) throw new Error(`Fetching KDK failed (exit ${rc}). ${lastError}`);
       if (fs.existsSync(mediaBin)) env.ANATHEMA_MEDIA = mediaBin;
       const aotBin = path.join(src, 'target/release/m27aot');
       if (fs.existsSync(aotBin)) env.M27AOT = aotBin;
+    } else {
+      // Kernel already extracted: drop the leftover KDK .dmg (~1.2 GB) to keep the 40 GB gate comfortable.
+      try { for (const f of fs.readdirSync(kdkDir)) if (f.endsWith('.dmg')) { fs.unlinkSync(path.join(kdkDir, f)); log(`Deleted leftover KDK .dmg (${f}) to reclaim space.`); } } catch {}
     }
 
     // Lockfile refresh + low-memory patches in the working copy
@@ -376,12 +380,11 @@ async function startFlow(cfg) {
     }
     patchWorkingCopy(src, cfg);
 
-    // Pipeline from official source tree (wrapper copied in if absent)
+    // Pipeline from official source tree (wrapper copied in; bundled copy cannot resolve crates/ paths)
     let srcScript = path.join(src, 'tools/m27/r273/pipeline/min50gb.sh');
-    if (!fs.existsSync(srcScript)) {
-      const bundled = path.join(__dirname, 'resources/tools/m27/r273/pipeline/min50gb.sh');
-      if (fs.existsSync(bundled)) { fs.copyFileSync(bundled, srcScript); log(`Copied pipeline wrapper into official source tree: ${srcScript}`); }
-    }
+    const bundled = resPath('tools', 'm27', 'r273', 'pipeline', 'min50gb.sh');
+    if (fs.existsSync(bundled)) { fs.copyFileSync(bundled, srcScript); log(`Copied pipeline wrapper into official source tree: ${srcScript}`); }
+    else if (!fs.existsSync(srcScript)) log(`Pipeline wrapper not bundled (${bundled}) and absent in source tree — pipeline will fail.`);
     progress(40, '40.0% — building userland…', 85);
     log('Building 39 GB macOS userland locally (pipeline, intermediates are deleted as it goes)…');
     const pipeCmd = fs.existsSync(srcScript) ? ['bash', srcScript, 'no-tahoe'] : ['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe'];
