@@ -337,7 +337,17 @@ class InstallerWindow(Adw.ApplicationWindow):
         found = sorted(dest.rglob('BOOTX64.EFI')) or sorted(dest.rglob('anathema-xboot.efi'))
         return found[0] if found else None
 
+    def official_src(self):
+        return self.cache_dir() / 'src-anathema'
+
+    def official_efi(self):
+        p = self.official_src() / 'target/x86_64-unknown-uefi/release/anathema-xboot.efi'
+        return str(p) if p.exists() else None
+
     def local_efi(self):
+        official = self.official_efi()
+        if official:
+            return official
         p = REPO / 'target/x86_64-unknown-uefi/release/anathema-xboot.efi'
         return str(p) if p.exists() else None
 
@@ -347,6 +357,9 @@ class InstallerWindow(Adw.ApplicationWindow):
             found = sorted(dest.rglob('anathema-linux-install'))
             if found:
                 return str(found[0])
+        p = self.official_src() / 'target/release/anathema-linux-install'
+        if p.exists():
+            return str(p)
         p = REPO / 'target/release/anathema-linux-install'
         if p.exists():
             return str(p)
@@ -683,8 +696,8 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     # ---------- 17-step automatic flow ----------
 
-    def _stream_queue(self, cmd, env=None):
-        p = subprocess.Popen(cmd, cwd=str(REPO), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    def _stream_queue(self, cmd, env=None, cwd=None):
+        p = subprocess.Popen(cmd, cwd=str(cwd or REPO), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         for line in p.stdout:
             self.queue.put(('log', line.rstrip('\n')))
         return p.wait()
@@ -932,11 +945,47 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.prog.set_fraction(0.35)
         self.prog.set_text('35.0% — building loader…')
         def work():
-            # No pkexec for cargo: root has no rustup toolchain, so pkexec
-            # makes cargo fail instantly. Building needs no privileges.
-            cmd = ['cargo', 'build', '--locked', '--release', '-p', 'anathema-xboot', '--target', 'x86_64-unknown-uefi']
-            self.queue.put(('log', 'Building loader locally with cargo (as your user)…'))
-            rc = self._stream_queue(cmd)
+            # Loader sources come from the official summythq/anathema repo,
+            # fetched into the working folder — so a bare AppImage (no git
+            # clone) works too. No pkexec for cargo: root has no rustup
+            # toolchain, so pkexec makes cargo fail instantly.
+            src = self.official_src()
+            try:
+                if not (src / 'Cargo.toml').exists():
+                    import tarfile, urllib.request
+                    self.queue.put(('log', 'Downloading loader building files from official summythq/anathema…'))
+                    tarball = self.cache_dir() / 'anathema-main.tar.gz'
+                    tarball.parent.mkdir(parents=True, exist_ok=True)
+                    url = 'https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz'
+                    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+                    with urllib.request.urlopen(req) as r, open(tarball, 'wb') as f:
+                        while True:
+                            chunk = r.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                    extract_to = self.cache_dir() / 'src-extract'
+                    extract_to.mkdir(parents=True, exist_ok=True)
+                    with tarfile.open(tarball, 'r:gz') as tf:
+                        tf.extractall(extract_to, filter='data')
+                    extracted = extract_to / 'anathema-main'
+                    if extracted.exists():
+                        if src.exists():
+                            shutil.rmtree(src)
+                        extracted.rename(src)
+                    try:
+                        tarball.unlink()
+                    except Exception:
+                        pass
+                    self.queue.put(('log', f'Official Anathema sources ready in {src}'))
+                self.queue.put(('log', 'Building loader locally with cargo (as your user)…'))
+                rc = self._stream_queue(['cargo', 'build', '--locked', '--release', '-p', 'anathema-xboot', '--target', 'x86_64-unknown-uefi'], cwd=src)
+                if rc == 0:
+                    self.queue.put(('log', 'Building installer CLI locally…'))
+                    rc = self._stream_queue(['cargo', 'build', '--locked', '--release', '-p', 'anathema-setup', '--bin', 'anathema-linux-install'], cwd=src)
+            except Exception as e:
+                self.queue.put(('log', f'Loader fetch/build failed: {e}'))
+                rc = 1
             self.queue.put(('loader_done', rc))
         threading.Thread(target=work, daemon=True).start()
 

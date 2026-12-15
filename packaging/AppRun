@@ -1,0 +1,3 @@
+#!/bin/sh
+ROOT="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+exec python3 "$ROOT/tools/anathema-linux-installer-gui.py" "$@"

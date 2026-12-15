@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Anathema Unofficial Linux Installer
+GenericName=USB Installer
+Comment=Download, build locally, and flash an Anathema macOS 27 installer USB
+Exec=anathema-linux-installer-gui.py
+Icon=anathema-unofficial-linux-installer
+Terminal=false
+Categories=Utility;System;
+Keywords=anathema;macos;usb;installer;
