@@ -1240,6 +1240,12 @@ class InstallerWindow(Adw.ApplicationWindow):
                 media = src / 'target/release/anathema-media'
                 if media.exists():
                     env['ANATHEMA_MEDIA'] = str(media)
+            # Upstream m27src Cargo.lock is stale (fails --locked); refresh
+            # it in the disposable working copy so step 05 can build.
+            m27src_manifest = src / 'tools/m27/r273/pipeline/portable/m27src/Cargo.toml'
+            if m27src_manifest.exists():
+                self.queue.put(('log', 'Refreshing m27src lockfile in working copy…'))
+                self._stream_queue(['cargo', '+1.99.1', 'generate-lockfile', '--manifest-path', str(m27src_manifest)], env=env, cwd=src if src.exists() else REPO)
             self.queue.put(('log', 'Building 39 GB macOS userland locally (pipeline, intermediates are deleted as it goes)…'))
             # Run the pipeline from the official source tree in the working
             # folder, NOT the AppImage bundle: the bundled scripts resolve
