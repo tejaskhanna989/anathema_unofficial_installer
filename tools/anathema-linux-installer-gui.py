@@ -1243,8 +1243,18 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.queue.put(('log', 'Building 39 GB macOS userland locally (pipeline, intermediates are deleted as it goes)…'))
             # Run the pipeline from the official source tree in the working
             # folder, NOT the AppImage bundle: the bundled scripts resolve
-            # REPO to the extracted AppDir, which has no crates/ tree.
-            if (src / 'tools/m27/r273/pipeline/min50gb.sh').exists():
+            # REPO to the extracted AppDir, which has no crates/ tree. The
+            # official tree has no min50gb.sh (our wrapper), so copy it in.
+            src_script = src / 'tools/m27/r273/pipeline/min50gb.sh'
+            bundled_script = REPO / 'tools/m27/r273/pipeline/min50gb.sh'
+            if src.exists() and not src_script.exists() and bundled_script.exists():
+                try:
+                    src_script.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(bundled_script, src_script)
+                    self.queue.put(('log', f'Copied pipeline wrapper into official source tree: {src_script}'))
+                except Exception as e:
+                    self.queue.put(('log', f'Could not copy pipeline wrapper into official source: {e}'))
+            if src_script.exists():
                 rc = self._stream_queue(['bash', str(src / 'tools/m27/r273/pipeline/min50gb.sh'), 'no-tahoe'], env=env, cwd=src)
             else:
                 rc = self._stream_queue(['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe'], env=env)
