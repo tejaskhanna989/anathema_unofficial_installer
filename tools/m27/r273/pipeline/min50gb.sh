@@ -32,8 +32,8 @@ MODE=${1:-no-tahoe}
 # Mandatory 100 GB starting gate (the GUI enforces the same requirement).
 MIN_FREE_GB=${MIN_FREE_GB:-100}; export MIN_FREE_GB
 avail_gb=$(df -BG "$WORK" | awk 'NR==2 { gsub(/G/, "", $4); print $4 }')
-if [ "${avail_gb:-0}" -lt 100 ]; then
-    echo "ERROR: setup blocked: needs 100 GB free under $WORK (have ${avail_gb:-0} GB). Free space or set WORK to a larger disk." >&2
+if [ "${avail_gb:-0}" -lt ${MIN_FREE_GB:-100} ]; then
+    echo "ERROR: setup blocked: needs ${MIN_FREE_GB:-100} GB free under $WORK (have ${avail_gb:-0} GB). Free space or set WORK to a larger disk." >&2
     exit 1
 fi
 

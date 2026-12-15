@@ -6,7 +6,7 @@ One page, one button, no CI:
   2. With permission, fetch the Apple InstallAssistant.pkg, unpack only
      SharedSupport.dmg, delete the pkg.
   3. Build the EFI loader locally (pkexec if needed), clean leftover cache.
-  4. Choose USB, type-confirm twice, check >41 GB free, build the userland
+  4. Choose USB, type-confirm twice, check >40 GB free, build the userland
      locally, flash the pendrive, clean junk, verify in QEMU.
   5. Done popup — or a failure popup with Cancel / Retry.
 
@@ -32,7 +32,7 @@ MIN_USB_GB = 16
 APP_ID = 'org.anathema.Installer'
 WORKFLOW = 'linux-installer.yml'
 PKG_URL = 'https://swcdn.apple.com/content/downloads/38/37/142-68308-A_7S445YKLWQ/6d14zqq0ilxw3in70mvses07vx2ophpg1r/InstallAssistant.pkg'
-MIN_WORKDIR_FREE_GB = 41
+MIN_WORKDIR_FREE_GB = 40
 
 def human(n):
     n = float(n)
@@ -186,6 +186,9 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.dry_row = Adw.SwitchRow(title='Dry run (recommended first time)', subtitle='Builds everything but does not erase the USB. Turn off only when ready to write for real.')
         self.dry_row.set_active(True)
         g.add(self.dry_row)
+        self.qemu_row = Adw.SwitchRow(title='Sanity-check in QEMU (optional)', subtitle='~25s VM boot attempt. Skippable. A pass only means it starts in QEMU — not proof it boots on a real PC.')
+        self.qemu_row.set_active(True)
+        g.add(self.qemu_row)
         self.confirm_row = Adw.EntryRow(title='For a real write, type USB disk name (example: sdb)')
         g.add(self.confirm_row)
         box.append(g)
@@ -233,6 +236,13 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def toastm(self, msg):
         self.toast.add_toast(Adw.Toast.new(str(msg)))
+
+    def set_busy(self, busy):
+        # While anything runs, the Start button stays greyed out.
+        try:
+            self.start.set_sensitive(not busy)
+        except Exception:
+            pass
 
     def open_terminal_command(self, cmd, intro):
         self.log(intro)
@@ -711,7 +721,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.log('> ' + ' '.join(shlex_quote(x) for x in write))
         self.prog.set_fraction(0.05)
         self.prog.set_text('Creating installer image…')
-        self.start.set_sensitive(False)
+        self.set_busy(True)
         threading.Thread(target=self.run_all, args=(build, write, image), daemon=True).start()
 
     # ---------- 17-step automatic flow ----------
@@ -808,6 +818,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         entry.grab_focus()
 
     def show_result_popup(self, ok, msg):
+        self.set_busy(False)
         win, box = self._dialog_window('Done' if ok else 'Setup failed')
         lab = Gtk.Label(label=msg, wrap=True, justify=Gtk.Justification.CENTER)
         box.append(lab)
@@ -888,6 +899,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.ask_permission('Fetch macOS 27 installer?', f'Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n{PKG_URL}', self.fetch_pkg)
 
     def fetch_pkg(self):
+        self.set_busy(True)
         # User-selected .pkg / SharedSupport.dmg wins over downloading.
         if getattr(self, 'pkg_path', None) and Path(self.pkg_path).exists():
             sel = Path(self.pkg_path)
@@ -974,6 +986,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def extract_pkg(self, pkg):
+        self.set_busy(True)
         self.flow_stage = 'extract'
         dmg = self.cache_dir() / 'SharedSupport.dmg'
         self.prog.set_fraction(0.30)
@@ -989,6 +1002,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.ask_permission('Build loader locally?', 'Allow building the Anathema EFI loader locally with cargo (pkexec will be used if needed)?', self.build_loader)
 
     def build_loader(self):
+        self.set_busy(True)
         self.prog.set_fraction(0.35)
         self.prog.set_text('35.0% — building loader…')
         def work():
@@ -1102,6 +1116,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.build_userland()
 
     def build_userland(self):
+        self.set_busy(True)
         self.flow_stage = 'userland'
         self.prog.set_fraction(0.40)
         self.prog.set_text('40.0% — building userland…')
@@ -1110,7 +1125,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         work = wd / 'm27pipe'
         def work_fn():
             env = dict(os.environ)
-            env.update({'WORK': str(work), 'M27_DMG': str(dmg), 'KDK_DIR': str(work / 'kdk'), 'DEBDIR': str(work / 'deb'), 'MIN_FREE_GB': '42'})
+            env.update({'WORK': str(work), 'M27_DMG': str(dmg), 'KDK_DIR': str(work / 'kdk'), 'DEBDIR': str(work / 'deb'), 'MIN_FREE_GB': '40'})
             src = self.official_src()
             # Ensure official sources (needed for m27aot + anathema-media in
             # the AppImage, where REPO has no tools/m27/aot crate).
@@ -1177,6 +1192,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         threading.Thread(target=work_fn, daemon=True).start()
 
     def cleanup_both(self, keep_image=None):
+        self.set_busy(True)
         self.prog.set_fraction(0.95)
         self.prog.set_text('95.0% — cleaning up…')
         wd = self.cache_dir()
@@ -1198,9 +1214,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.log('USB junk cleaned: USB contains only the installer image (no temp files).')
 
     def qemu_check(self, image):
+        self.set_busy(True)
         self.flow_stage = 'qemu'
         self.prog.set_fraction(0.98)
-        self.prog.set_text('98.0% — checking in QEMU…')
+        self.prog.set_text('98.0% — sanity-checking in QEMU (VM only)…')
         def work():
             qemu = shutil.which('qemu-system-x86_64')
             ovmf = None
@@ -1209,10 +1226,10 @@ class InstallerWindow(Adw.ApplicationWindow):
                     ovmf = cand
                     break
             if not qemu or not ovmf:
-                self.queue.put(('log', 'QEMU check skipped: qemu-system-x86_64 and/or OVMF not found.'))
+                self.queue.put(('log', 'QEMU sanity check skipped: qemu-system-x86_64 and/or OVMF not found (not verified).'))
                 self.queue.put(('qemu_done', 0))
                 return
-            self.queue.put(('log', 'Checking USB image in QEMU (25s boot attempt)…'))
+            self.queue.put(('log', 'Sanity-checking USB image in QEMU (25s boot attempt; VM only — not proof for real PCs)…'))
             cmd = [qemu, '-machine', 'q35,accel=kvm:tcg', '-m', '2048', '-drive', f'file={image},format=raw,if=ide,index=0', '-boot', 'order=d', '-display', 'none', '-serial', 'file:' + str(self.cache_dir() / 'qemu-serial.log')]
             try:
                 r = subprocess.run(cmd, timeout=25, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1335,7 +1352,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.flow_stage = None
                     self.prog.set_fraction(1.0)
                     self.prog.set_text('Done')
-                    self.show_result_popup(True, 'You are done — USB installer is ready.\nSafely eject the USB and boot from it (UEFI, Secure Boot off).')
+                    self.show_result_popup(True, 'You are done — USB installer is ready.\n\nNote: the QEMU check is only a sanity check in a VM; it does not prove it will boot on a real PC. Test-boot on the target PC.\nSafely eject the USB and boot from it (UEFI, Secure Boot off).')
                 elif item[0] == 'github_efi':
                     self.efi_path = item[1]
                     self.log(f'Using EFI loader downloaded from GitHub CI: {item[1]}')
@@ -1363,7 +1380,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                 elif item[0] == 'done':
                     rc, image = item[1], item[2]
                     self.proc = None
-                    self.start.set_sensitive(True)
+                    self.set_busy(False)
                     if rc == 0:
                         self.prog.set_fraction(1.0)
                         self.prog.set_text('Done — USB installer is ready')
@@ -1373,7 +1390,11 @@ class InstallerWindow(Adw.ApplicationWindow):
                             self._trick_image = image
                             self.flow_stage = 'cleanup'
                             self.cleanup_both(keep_image=image)
-                            self.qemu_check(image)
+                            if getattr(self, 'qemu_row', None) is not None and self.qemu_row.get_active():
+                                self.qemu_check(image)
+                            else:
+                                self.log('QEMU sanity check skipped by user.')
+                                self.queue.put(('qemu_done', 0))
                     else:
                         self.prog.set_text(f'Failed (exit {rc})')
                         self.toastm('Failed. See the log above.')
