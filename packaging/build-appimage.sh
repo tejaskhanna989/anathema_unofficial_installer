@@ -16,9 +16,11 @@ cp tools/assets/anathema-logo.png "$APP/tools/assets/"
 cp tools/assets/anathema-logo.png "$APP/anathema-unofficial-linux-installer.png"
 cp -r tools/m27/r273/pipeline "$APP/tools/m27/r273/pipeline"
 cp packaging/AppRun "$APP/AppRun"
-mkdir -p "$APP/target/release"
+mkdir -p "$APP/target/release" "$APP/target/x86_64-unknown-uefi/release"
+cargo build --locked --release -p anathema-xboot --target x86_64-unknown-uefi
 cargo build --locked --release -p anathema-setup --bin anathema-linux-install
 cp target/release/anathema-linux-install "$APP/target/release/anathema-linux-install"
+cp target/x86_64-unknown-uefi/release/anathema-xboot.efi "$APP/target/x86_64-unknown-uefi/release/anathema-xboot.efi"
 chmod +x "$APP/target/release/anathema-linux-install"
 cp packaging/anathema-unofficial-linux-installer.desktop "$APP/"
 chmod +x "$APP/AppRun" "$APP/tools/anathema-linux-installer-gui.py"

@@ -992,6 +992,11 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.prog.set_fraction(0.35)
         self.prog.set_text('35.0% — building loader…')
         def work():
+            existing = self.local_efi() or self.downloaded_efi()
+            if existing:
+                self.queue.put(('log', f'Using existing EFI loader: {existing}'))
+                self.queue.put(('loader_done', 0))
+                return
             # Loader sources come from the official summythq/anathema repo,
             # fetched into the working folder — so a bare AppImage (no git
             # clone) works too. No pkexec for cargo: root has no rustup
