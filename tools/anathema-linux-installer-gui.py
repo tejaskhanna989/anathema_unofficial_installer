@@ -102,7 +102,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.set_default_size(1280, 860)
         try:
             css = Gtk.CssProvider()
-            css.load_from_data(b'@keyframes clickwarn { 0% { background-color: #c01c28; } 50% { background-color: #6e0d16; } 100% { background-color: #c01c28; } } .click-warn { animation: clickwarn 1s linear infinite; }')
+            css.load_from_data(b'@keyframes clickwarn { 0% { background-color: #c01c28; } 50% { background-color: #6e0d16; } 100% { background-color: #c01c28; } } .click-warn { animation: clickwarn 1s linear infinite; } .setup-card { background-color: rgba(251,251,253,0.96); border-radius: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.35); padding: 36px; color: #1d1d1f; } .setup-title { font-size: 30px; font-weight: 700; color: #1d1d1f; } .setup-bg { background: linear-gradient(135deg, #7a6a8a, #3a4a6b); } .setup-continue { background-color: #e8e8ed; color: #1d1d1f; padding: 10px 26px; font-weight: 600; } .setup-skip { color: #0066cc; font-weight: 600; }')
             Gdk.Display.get_default().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         except Exception:
             pass
@@ -137,52 +137,102 @@ class InstallerWindow(Adw.ApplicationWindow):
 
         self.toast = Adw.ToastOverlay()
         self.set_content(self.toast)
-        tv = Adw.ToolbarView()
-        self.toast.set_child(tv)
-        hb = Adw.HeaderBar()
-        title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        try:
-            img = Gtk.Image.new_from_file(str(LOGO))
-            img.set_pixel_size(24)
-            title_box.append(img)
-        except Exception:
-            pass
-        title_box.append(Gtk.Label(label='Anathema Unofficial Linux Installer'))
-        hb.set_title_widget(title_box)
-        hb.add_css_class('flat')
+
+        # Backdrop: blurred wallpaper (~/Downloads/gg.png when present).
+        overlay = Gtk.Overlay()
+        self.toast.set_child(overlay)
+        bg_path = Path.home() / 'Downloads' / 'gg.png'
+        bg = Gtk.Box()
+        bg.add_css_class('setup-bg')
+        bg.set_hexpand(True)
+        bg.set_vexpand(True)
+        if bg_path.exists():
+            try:
+                pic = Gtk.Picture.new_for_filename(str(bg_path))
+                pic.set_content_fit(Gtk.ContentFit.COVER)
+                pic.set_hexpand(True)
+                pic.set_vexpand(True)
+                try:
+                    if hasattr(Gtk, 'BlurEffect'):
+                        eff = Gtk.BlurEffect.new()
+                        eff.set_pixel_size(24)
+                        pic.set_property('filter', eff)
+                except Exception:
+                    pass
+                overlay.set_child(pic)
+            except Exception:
+                overlay.set_child(bg)
+        else:
+            overlay.set_child(bg)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                       halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
+                       margin_top=36, margin_bottom=36, margin_start=36, margin_end=36)
+        card.add_css_class('setup-card')
+        card.set_size_request(780, -1)
+        overlay.add_overlay(card)
+
+        # Card top row: back chevron (left) · gear + Skip (right)
+        topbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._back_btn = Gtk.Button(icon_name='go-previous-symbolic')
+        self._back_btn.add_css_class('circular')
+        self._back_btn.set_tooltip_text('Back')
+        self._back_btn.set_visible(False)
+        self._back_btn.connect('clicked', lambda *_: self.show_step(self._step_idx - 1))
+        topbar.append(self._back_btn)
+        topbar.append(Gtk.Box(hexpand=True))
         set_btn = Gtk.Button(icon_name='preferences-system-symbolic')
         set_btn.set_tooltip_text('Settings')
         set_btn.connect('clicked', lambda *_: self.open_settings())
-        hb.pack_end(set_btn)
-        tv.add_top_bar(hb)
+        topbar.append(set_btn)
+        self._skip_btn = Gtk.Button(label='Skip  ›')
+        self._skip_btn.add_css_class('flat')
+        self._skip_btn.add_css_class('setup-skip')
+        self._skip_btn.connect('clicked', lambda *_: self.show_step(self._step_idx + 1) if self._step_idx == 0 else self.skip_source_step())
+        topbar.append(self._skip_btn)
+        card.append(topbar)
 
-        sc = Gtk.ScrolledWindow(vexpand=True)
-        clamp = Adw.Clamp(maximum_size=1440)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16,
-                      margin_top=24, margin_bottom=24, margin_start=18, margin_end=18)
-        clamp.set_child(box)
-        sc.set_child(clamp)
-        tv.set_content(sc)
+        self.click_banner = Adw.Banner(title='⚠️ USB write protection is CLICK-ONLY — anyone with access to this PC can flash a USB. Switch back to Type twice in Settings.')
+        self.click_banner.set_revealed(False)
+        self.click_banner.add_css_class('click-warn')
+        card.append(self.click_banner)
 
-        logo = logo_picture(144, 144)
+        self.card_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.card_stack.set_transition_duration(250)
+        self.card_stack.set_vexpand(True)
+        card.append(self.card_stack)
+        self._step_idx = 0
+
+        def step_page():
+            b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, valign=Gtk.Align.START, margin_top=6, margin_bottom=6)
+            return b
+
+        def step_heading(title, subtitle=None):
+            hb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            t = Gtk.Label(label=title)
+            t.add_css_class('setup-title')
+            t.set_halign(Gtk.Align.CENTER)
+            t.set_justify(Gtk.Justification.CENTER)
+            hb.append(t)
+            if subtitle:
+                s2 = Gtk.Label(label=subtitle, wrap=True)
+                s2.add_css_class('dim-label')
+                s2.set_halign(Gtk.Align.CENTER)
+                s2.set_justify(Gtk.Justification.CENTER)
+                hb.append(s2)
+            return hb
+
+        # --- Step 0: Welcome ---
+        s0 = step_page()
+        logo = logo_picture(110, 110)
         logo.set_halign(Gtk.Align.CENTER)
-        box.append(logo)
-        h = Gtk.Label(label='Anathema Unofficial Linux Installer')
-        h.add_css_class('title-1')
-        h.set_halign(Gtk.Align.CENTER)
-        box.append(h)
-        sub = Gtk.Label(label='One button: downloads, builds locally, then flashes your USB.', wrap=True, justify=Gtk.Justification.CENTER)
-        sub.add_css_class('dim-label')
-        sub.set_halign(Gtk.Align.CENTER)
-        box.append(sub)
-        cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20, valign=Gtk.Align.START)
-        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, valign=Gtk.Align.START, hexpand=True)
-        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, valign=Gtk.Align.START, hexpand=True)
-        cols.append(left)
-        cols.append(right)
-        box.append(cols)
+        s0.append(logo)
+        s0.append(step_heading('Anathema Unofficial Linux Installer', 'Downloads, builds locally, then flashes your USB.'))
+        self.card_stack.add_named(s0, 'card0')
 
-        # --- Working folder (fixed, never selectable) ---
+        # --- Step 1: Source (files + options) ---
+        s1 = step_page()
+        s1.append(step_heading('Choose Your Installer Source', 'Select a macOS installer file below, or let the app download it for you.'))
         g = Adw.PreferencesGroup(title='Files')
         self.files_row = Adw.ActionRow(title='Working folder (always)', subtitle=str(DEFAULT_CACHE))
         g.add(self.files_row)
@@ -192,9 +242,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.pkg_row.add_suffix(bpkg)
         self.pkg_row.set_activatable_widget(bpkg)
         g.add(self.pkg_row)
-        left.append(g)
-
-        # --- Options / preferences ---
+        s1.append(g)
         g = Adw.PreferencesGroup(title='Options')
         self.transfer_row = Adw.SwitchRow(title='Use a file built on a powerful PC', subtitle='Select a finished installer image (.img) or APFS container (.container.img) transferred here — the app flashes it without building the userland.')
         self.transfer_row.set_active(False)
@@ -209,9 +257,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.preflight_row = Adw.SwitchRow(title='Skip pipeline KVM/OVMF preflight', subtitle='This flow stops at the container; the QEMU check is separate and optional.')
         self.preflight_row.set_active(True)
         g.add(self.preflight_row)
-        left.append(g)
+        s1.append(g)
+        self.card_stack.add_named(s1, 'card1')
 
-        # --- USB ---
+        # --- Step 2: USB + flash options ---
+        s2 = step_page()
+        s2.append(step_heading('Choose USB & Flash Options', 'Select a drive, review the switches, then continue.'))
         g = Adw.PreferencesGroup(title='1 · Choose USB drive')
         self.disk_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.disk_list.add_css_class('boxed-list')
@@ -220,10 +271,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.image_only_row = Adw.SwitchRow(title='Make image only — don’t flash', subtitle='Builds ~/linux-anathema/anathema-usb-flash-ready.img and stops. Transfer that file to the other PC to flash there.')
         self.image_only_row.set_active(False)
         g.add(self.image_only_row)
-        left.append(g)
+        s2.append(g)
         self.selected_label = Gtk.Label(label='No drive selected', halign=Gtk.Align.START, xalign=0)
         self.selected_label.add_css_class('dim-label')
-        left.append(self.selected_label)
+        s2.append(self.selected_label)
         row = Gtk.Box(spacing=8, halign=Gtk.Align.START)
         ref = Gtk.Button(label='Refresh drives')
         ref.connect('clicked', lambda *_: self.refresh_disks())
@@ -231,14 +282,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.unmount_button = Gtk.Button(label='Unmount drive')
         self.unmount_button.connect('clicked', lambda *_: self.unmount_selected())
         row.append(self.unmount_button)
-        left.append(row)
-
-        self.click_banner = Adw.Banner(title='⚠️ USB write protection is CLICK-ONLY — anyone with access to this PC can flash a USB. Switch back to Type twice in Settings.')
-        self.click_banner.set_revealed(False)
-        self.click_banner.add_css_class('click-warn')
-        right.append(self.click_banner)
-
-        # --- Flash ---
+        s2.append(row)
         g = Adw.PreferencesGroup(title='2 · Flash USB')
         self.dry_row = Adw.SwitchRow(title='Dry run (recommended first time)', subtitle='Builds everything but does not erase the USB. Turn off only when ready to write for real.')
         self.dry_row.set_active(True)
@@ -248,30 +292,37 @@ class InstallerWindow(Adw.ApplicationWindow):
         g.add(self.qemu_row)
         self.confirm_row = Adw.EntryRow(title='For a real write, type USB disk name (example: sdb)')
         g.add(self.confirm_row)
-        right.append(g)
-        self.start = Gtk.Button(label='Start automatic setup')
-        self.start.add_css_class('suggested-action')
-        self.start.add_css_class('pill')
-        self.start.set_halign(Gtk.Align.CENTER)
-        self.start.connect('clicked', lambda *_: self.start_trick_flow())
-        right.append(self.start)
+        s2.append(g)
+        self.card_stack.add_named(s2, 'card2')
+
+        # --- Step 3: Setup (progress + log) ---
+        s3 = step_page()
+        s3.append(step_heading('Setting Up…', 'Live progress and log — this screen stays until setup finishes.'))
         self.prog = Gtk.ProgressBar(show_text=True)
         self.prog.set_text('Ready')
-        right.append(self.prog)
-        note = Gtk.Label(label='CI never downloads Apple files. The pinned Apple KDK is downloaded locally during the build.', wrap=True)
+        s3.append(self.prog)
+        note = Gtk.Label(label='Apple KDK is downloaded locally during the build. CI is not used.', wrap=True)
         note.add_css_class('dim-label')
         note.set_halign(Gtk.Align.CENTER)
-        right.append(note)
-
-        # --- Log (always visible) ---
+        s3.append(note)
         g = Adw.PreferencesGroup(title='Log')
         self.logbuf = Gtk.TextBuffer()
         tvw = Gtk.TextView(buffer=self.logbuf, editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
         self.log_view = tvw
-        sw = Gtk.ScrolledWindow(min_content_height=340)
+        sw = Gtk.ScrolledWindow(min_content_height=300, vexpand=True)
         sw.set_child(tvw)
         g.add(sw)
-        right.append(g)
+        s3.append(g)
+        self.card_stack.add_named(s3, 'card3')
+
+        # Footer: pill Continue (bottom-right, Setup-Assistant style)
+        self.start = Gtk.Button(label='Continue')
+        self.start.add_css_class('pill')
+        self.start.add_css_class('setup-continue')
+        self.start.set_halign(Gtk.Align.END)
+        self.start.connect('clicked', lambda *_: self.card_next())
+        card.append(self.start)
+        self.show_step(0)
 
         self.ensure_workdir()
         self.refresh_disks()
@@ -282,6 +333,46 @@ class InstallerWindow(Adw.ApplicationWindow):
         GLib.timeout_add(200, self.poll)
 
     # ---------- helpers ----------
+
+    def show_step(self, i):
+        i = max(0, min(3, i))
+        self._step_idx = i
+        self.card_stack.set_visible_child_name(f'card{i}')
+        if hasattr(self, '_back_btn'):
+            self._back_btn.set_visible(i > 0)
+            self._back_btn.set_sensitive(not getattr(self, '_busy_flag', False))
+        if hasattr(self, '_skip_btn'):
+            self._skip_btn.set_visible(i < 2)
+            self._skip_btn.set_sensitive(not getattr(self, '_busy_flag', False))
+        if hasattr(self, 'start'):
+            self.start.set_visible(i < 3)
+            self.start.set_label('Continue')
+
+    def card_next(self):
+        i = getattr(self, '_step_idx', 0)
+        if i == 0:
+            self.show_step(1)
+        elif i == 1:
+            self.source_continue()
+        elif i == 2:
+            self.flow_stage = 'usb'
+            self.proceed_usb_confirm()
+
+    def source_continue(self):
+        if getattr(self, 'transfer_row', None) is not None and self.transfer_row.get_active():
+            if not getattr(self, 'transfer_path', None):
+                self.pick_transfer_file()
+                return
+            self.flow_stage = 'usb'
+            self.show_step(2)
+            return
+        self.show_step(3)
+        self.ask_pkg_permission()
+
+    def skip_source_step(self):
+        self.log('Source step skipped — using existing files in the working folder.')
+        self.flow_stage = 'usb'
+        self.show_step(2)
 
     def log(self, msg):
         end = self.logbuf.get_end_iter()
@@ -297,6 +388,10 @@ class InstallerWindow(Adw.ApplicationWindow):
     def set_busy(self, busy):
         # While anything runs, the Start button stays greyed out.
         self._busy_flag = busy
+        for attr in ('_back_btn', '_skip_btn'):
+            w = getattr(self, attr, None)
+            if w is not None:
+                w.set_sensitive(not busy)
         try:
             self.start.set_sensitive(not busy)
         except Exception:
@@ -774,6 +869,7 @@ class InstallerWindow(Adw.ApplicationWindow):
     def flash_with_efi(self, efi, skip_confirm=False, container_override=None, make_image_only=False):
         if self.proc:
             return
+        self.show_step(3)
         if make_image_only:
             self._image_only_active = True
             cli = self.downloaded_cli()
@@ -1211,6 +1307,8 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def ask_usb_stage(self):
         self.flow_stage = 'usb'
+        if not (getattr(self, 'image_only_row', None) is not None and self.image_only_row.get_active()):
+            self.show_step(2)
         if getattr(self, 'image_only_row', None) is not None and self.image_only_row.get_active():
             self.log('Image-only mode: skipping USB selection/flash — building image file only.')
             self.storage_check_and_build()
@@ -1415,6 +1513,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def build_userland(self):
+        self.show_step(3)
         self.set_busy(True)
         self.flow_stage = 'userland'
         self.prog.set_fraction(0.40)
@@ -1914,7 +2013,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                     if 'error' in low or 'failed' in low or ('needs' in low and 'free' in low):
                         self._last_error = msg.strip()
                     if any(k in low for k in ('ci run', 'downloading installer', 'not found', '404', 'installer already downloaded')):
-                        self.github_row.set_subtitle(msg)
+                        (self.github_row.set_subtitle(msg) if hasattr(self, 'github_row') else None)
                 elif item[0] == 'github':
                     self.github_status = item[1]
                     self.update_github_ui(item[2] if len(item) > 2 else '')
