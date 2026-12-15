@@ -873,14 +873,14 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.log(f'Using selected SharedSupport.dmg: {sel}')
                     self.queue.put(('pkg_extracted', str(dest), 0))
                     return
-                self.log(f'Using selected SharedSupport.dmg: {sel} — copying into working folder…')
-                def copy_work():
+                self.log(f'Using selected SharedSupport.dmg: {sel} — moving into working folder (no duplicate copy)…')
+                def move_work():
                     try:
-                        shutil.copy2(sel, dest)
+                        shutil.move(str(sel), str(dest))
                         self.queue.put(('pkg_extracted', str(dest), 0))
                     except Exception as e:
                         self.queue.put(('pkg_failed', str(e)))
-                threading.Thread(target=copy_work, daemon=True).start()
+                threading.Thread(target=move_work, daemon=True).start()
                 return
             self.log(f'Using selected installer file: {self.pkg_path}')
             self.queue.put(('pkg_done', str(self.pkg_path)))
