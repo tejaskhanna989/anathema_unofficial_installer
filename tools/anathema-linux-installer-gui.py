@@ -106,6 +106,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.github_status = 'unknown'  # unknown | checking | missing | logged_out | logged_in
         self.pending_flash = False
         self.pkg_path = None
+        self.transfer_path = None
         self.flow_stage = None  # trick-flow stage: usb | userland | flash | cleanup...
         self._last_error = ''
         self.failed_stage = None
@@ -161,6 +162,23 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.pkg_row.add_suffix(bpkg)
         self.pkg_row.set_activatable_widget(bpkg)
         g.add(self.pkg_row)
+        box.append(g)
+
+        # --- Options / preferences ---
+        g = Adw.PreferencesGroup(title='Options')
+        self.transfer_row = Adw.SwitchRow(title='Use a file built on a powerful PC', subtitle='Select a finished installer image (.img) or APFS container (.container.img) transferred here — the app flashes it without building the userland.')
+        self.transfer_row.set_active(False)
+        self.transfer_row.connect('notify::active', lambda *_: self.pick_transfer_file() if self.transfer_row.get_active() and not getattr(self, 'transfer_path', None) else None)
+        g.add(self.transfer_row)
+        self.lowmem_row = Adw.SwitchRow(title='Low-memory extractor (recommended)', subtitle='Caps extractor threads/cache so it does not OOM on 8 GB machines.')
+        self.lowmem_row.set_active(True)
+        g.add(self.lowmem_row)
+        self.autoinstall_row = Adw.SwitchRow(title='Auto-install missing build tools', subtitle='Installs missing tools with your package manager when needed. Turn off to fail immediately instead.')
+        self.autoinstall_row.set_active(True)
+        g.add(self.autoinstall_row)
+        self.preflight_row = Adw.SwitchRow(title='Skip pipeline KVM/OVMF preflight', subtitle='This flow stops at the container; the QEMU check is separate and optional.')
+        self.preflight_row.set_active(True)
+        g.add(self.preflight_row)
         box.append(g)
 
         # --- USB ---
@@ -286,6 +304,30 @@ class InstallerWindow(Adw.ApplicationWindow):
             except Exception:
                 pass
         dlg.select_folder(self, None, done)
+
+    def pick_transfer_file(self):
+        dlg = Gtk.FileDialog()
+        dlg.set_title('Select transferred installer image (.img / .container.img)')
+        filt = Gtk.FileFilter()
+        filt.add_pattern('*.img')
+        filt.set_name('Installer image / APFS container (*.img)')
+        dlg.set_filters(Gio.ListStore.new(Gtk.FileFilter))
+        dlg.get_filters().append(filt)
+        def done(d, res):
+            try:
+                f = d.open_finish(res)
+                pth = f.get_path() if f else None
+            except Exception:
+                pth = None
+            if pth:
+                self.transfer_path = pth
+                self.transfer_row.set_subtitle(pth)
+                self.log(f'Transferred file selected: {pth}')
+            else:
+                self.transfer_row.set_active(False)
+                self.toastm('No file selected — transfer mode off.')
+                self.log('Transfer file picker cancelled — transfer mode off.')
+        dlg.open(self, None, done)
 
     def pick_pkg(self):
         dlg = Gtk.FileDialog()
@@ -1142,6 +1184,24 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.ask_type_confirm('Confirm flash (2 of 2)', self._confirm_usb['name'], self.storage_check_and_build)
 
     def storage_check_and_build(self):
+        # Transfer mode: flash a file built on a powerful PC instead of building here.
+        if getattr(self, 'transfer_row', None) is not None and self.transfer_row.get_active():
+            tp = getattr(self, 'transfer_path', None)
+            if not tp or not Path(tp).exists():
+                self.pick_transfer_file()
+                return
+            if tp.lower().endswith('.container.img'):
+                efi = self.local_efi() or self.downloaded_efi()
+                if efi:
+                    self.flash_with_efi(str(efi), skip_confirm=True, container_override=tp)
+                else:
+                    self.flow_fail('flash', 'No EFI loader found to flash with the transferred container.')
+                return
+            if tp.lower().endswith('.img'):
+                self.flash_prebuilt_image(tp)
+                return
+            self.flow_fail('flash', f'Unsupported transferred file: {tp} (choose a .img or .container.img)')
+            return
         try:
             free = disk_free(self.cache_dir())
         except Exception as e:
@@ -1177,6 +1237,37 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.queue.put(('tools_installed', rc, ', '.join(missing)))
         threading.Thread(target=work, daemon=True).start()
 
+    def flash_prebuilt_image(self, path):
+        self.flow_stage = 'flash'
+        self.set_busy(True)
+        self.refresh_disks()
+        d = self.selected_usb()
+        if not d:
+            self.flow_fail('usb', 'No USB selected. Plug one in / choose it above.')
+            return
+        if d['mounts']:
+            self.flow_fail('usb', f'USB {d["path"]} is mounted at {", ".join(d["mounts"])}. Unmount it, then retry.')
+            return
+        img_size = Path(path).stat().st_size
+        if img_size > d['size']:
+            self.flow_fail('flash', f'Image ({human(img_size)}) is bigger than the USB ({human(d["size"])}). Use a 32 GB+ USB for a full installer.')
+            return
+        cli = self.downloaded_cli()
+        exe = [cli] if cli else ['cargo', 'run', '-q', '-p', 'anathema-setup', '--bin', 'anathema-linux-install', '--']
+        write = exe + ['--image', str(path), '--device', d['path'], '--yes-i-know', d['name']]
+        if self.dry_row.get_active():
+            write.append('--dry-run')
+        elif os.geteuid() != 0 and shutil.which('pkexec'):
+            write = ['pkexec'] + write
+            self.log('Writing USB via pkexec (administrator prompt may appear).')
+        self.log('> ' + ' '.join(shlex_quote(x) for x in write))
+        self.prog.set_fraction(0.85)
+        self.prog.set_text('85.0% — flashing transferred image…')
+        def work():
+            rc = self.run_one(write)
+            self.queue.put(('done', rc, str(path)))
+        threading.Thread(target=work, daemon=True).start()
+
     def build_userland(self):
         self.set_busy(True)
         self.flow_stage = 'userland'
@@ -1190,11 +1281,14 @@ class InstallerWindow(Adw.ApplicationWindow):
             return shutil.which(t) or (bundled / t).exists()
         missing = [t for t in ('cargo', 'clang', 'zstd', 'qemu-img', 'mmd', 'mcopy', 'mdir', 'mkfs.vfat') if not have(t)]
         if missing:
+            if getattr(self, 'autoinstall_row', None) is not None and not self.autoinstall_row.get_active():
+                self.flow_fail('userland', f'Missing build tools: {", ".join(missing)}. Install them manually (auto-install is off), then retry.')
+                return
             self.ask_permission('Install missing build tools?', f'The build needs these tools, which are not on this PC yet:\n\n{", ".join(missing)}\n\nInstall them now with your package manager? Saying no will stop setup.', lambda: self.install_missing_tools(missing), allow_label='Install tools')
             return
         def work_fn():
             env = dict(os.environ)
-            env.update({'WORK': str(work), 'M27_DMG': str(dmg), 'KDK_DIR': str(work / 'kdk'), 'DEBDIR': str(work / 'deb'), 'MIN_FREE_GB': '40', 'SKIP_PREFLIGHT': '1'})
+            env.update({'WORK': str(work), 'M27_DMG': str(dmg), 'KDK_DIR': str(work / 'kdk'), 'DEBDIR': str(work / 'deb'), 'MIN_FREE_GB': '40', 'SKIP_PREFLIGHT': ('1' if self.preflight_row.get_active() else '0')})
             if bundled.is_dir():
                 env['PATH'] = str(bundled) + os.pathsep + env.get('PATH', '')
             src = self.official_src()
@@ -1285,15 +1379,24 @@ class InstallerWindow(Adw.ApplicationWindow):
             # parallel decoder queues multi-GB decoded blocks and OOMs on
             # 8 GB machines. Patching the disposable copy only.
             m27src_main = src / 'tools/m27/r273/pipeline/portable/m27src/src/main.rs'
-            if m27src_main.exists():
+            if self.lowmem_row.get_active() and m27src_main.exists():
                 try:
                     ms = m27src_main.read_text()
-                    patched = ms.replace('mpsc::sync_channel::<Result<Vec<u8>>>(threads * 2)', 'mpsc::sync_channel::<Result<Vec<u8>>>(1)').replace('.unwrap_or(4).min(8)', '.unwrap_or(4).min(2)').replace('.unwrap_or(4).min(1)', '.unwrap_or(4).min(2)')
+                    patched = ms.replace('mpsc::sync_channel::<Result<Vec<u8>>>(threads * 2)', 'mpsc::sync_channel::<Result<Vec<u8>>>(1)').replace('.unwrap_or(4).min(8)', '.unwrap_or(4).min(2)').replace('.unwrap_or(4).min(1)', '.unwrap_or(4).min(2)').replace('BufReader::with_capacity(4 << 20', 'BufReader::with_capacity(256 << 10').replace('let zf: Arc<dyn ReadAt + Send + Sync> = Arc::new(hfs.open_file(&zip_path)?);', 'let zf: Arc<dyn ReadAt + Send + Sync> = Arc::new(hfs.open_file(&zip_path)?);\n    drop(hfs); // free HFS catalog map before extraction (low-memory patch)')
                     if patched != ms:
                         m27src_main.write_text(patched)
                         self.queue.put(('log', 'Extractor set to 2-thread low-memory streaming (low-memory) in working copy.'))
                 except Exception as e:
                     self.queue.put(('log', f'Could not patch extractor threading: {e}'))
+            udif_rs = src / 'crates/anathema-media/src/kdk/udif.rs'
+            if self.lowmem_row.get_active() and udif_rs.exists():
+                try:
+                    us = udif_rs.read_text()
+                    if 'const CACHE_CHUNKS: usize = 64;' in us:
+                        udif_rs.write_text(us.replace('const CACHE_CHUNKS: usize = 64;', 'const CACHE_CHUNKS: usize = 4; // low-memory patch (installer)'))
+                        self.queue.put(('log', 'UDIF chunk cache reduced to 4 in working copy (low-memory).'))
+                except Exception as e:
+                    self.queue.put(('log', f'Could not patch UDIF cache size: {e}'))
             pipe_cmd = ['bash', str(src_script), 'no-tahoe'] if src_script.exists() else ['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe']
             rc = self._stream_queue(pipe_cmd, env=env, cwd=src if src_script.exists() else REPO)
             self.queue.put(('userland_done', rc))
@@ -1453,7 +1556,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                         self.flow_fail('userland', f'Building the userland failed (exit {item[1]}). {getattr(self, "_last_error", "See the log above.")}')
                 elif item[0] == 'qemu_done':
                     keep = getattr(self, '_trick_image', None)
-                    if keep and Path(keep).exists():
+                    if keep and Path(keep).exists() and Path(keep).resolve().parent == self.cache_dir().resolve():
                         try:
                             Path(keep).unlink()
                             self.log('Local image file cleaned after QEMU check.')
