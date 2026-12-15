@@ -25,7 +25,8 @@ except Exception:
 
 REPO = Path(__file__).resolve().parents[1]
 LOGO = REPO / 'tools' / 'assets' / 'anathema-logo.png'
-DEFAULT_CACHE = Path.home() / '.cache' / 'anathema'
+DEFAULT_CACHE = Path.home() / 'linux-anathema'  # fixed working folder, never selectable
+OLD_CACHE = Path.home() / '.cache' / 'anathema'
 MIN_FREE_GB = 40
 MIN_USB_GB = 16
 APP_ID = 'org.anathema.Installer'
@@ -149,13 +150,9 @@ class InstallerWindow(Adw.ApplicationWindow):
         sub.set_halign(Gtk.Align.CENTER)
         box.append(sub)
 
-        # --- Files folder (where downloads/builds are kept) ---
+        # --- Working folder (fixed, never selectable) ---
         g = Adw.PreferencesGroup(title='Files')
-        self.files_row = Adw.EntryRow(title='Keep downloaded/built files in folder')
-        self.files_row.set_text(str(DEFAULT_CACHE))
-        bf = Gtk.Button(icon_name='folder-open-symbolic', valign=Gtk.Align.CENTER)
-        bf.connect('clicked', lambda *_: self.pick_folder(self.files_row, 'Choose files folder'))
-        self.files_row.add_suffix(bf)
+        self.files_row = Adw.ActionRow(title='Working folder (always)', subtitle=str(DEFAULT_CACHE))
         g.add(self.files_row)
         self.pkg_row = Adw.ActionRow(title='macOS installer file (.pkg / SharedSupport.dmg)', subtitle='Not selected — the app will download it when you allow.')
         bpkg = Gtk.Button(label='Select .pkg / .dmg…', valign=Gtk.Align.CENTER)
@@ -212,6 +209,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         g.add(sw)
         box.append(g)
 
+        self.ensure_workdir()
         self.refresh_disks()
         found = self.downloaded_efi()
         if found:
@@ -246,11 +244,19 @@ class InstallerWindow(Adw.ApplicationWindow):
         return True
 
     def cache_dir(self):
-        try:
-            txt = self.files_row.get_text().strip()
-        except Exception:
-            txt = ''
-        return Path(txt).expanduser() if txt else DEFAULT_CACHE
+        return DEFAULT_CACHE
+
+    def ensure_workdir(self):
+        dest_dir = DEFAULT_CACHE
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        old_dmg = OLD_CACHE / 'SharedSupport.dmg'
+        new_dmg = dest_dir / 'SharedSupport.dmg'
+        if old_dmg.exists() and not new_dmg.exists():
+            try:
+                os.replace(old_dmg, new_dmg)
+                self.log(f'Moved SharedSupport.dmg to working folder: {new_dmg}')
+            except Exception as e:
+                self.log(f'Could not move SharedSupport.dmg from {OLD_CACHE}: {e}')
 
     def pick_folder(self, entry, title):
         dlg = Gtk.FileDialog()
@@ -832,9 +838,6 @@ class InstallerWindow(Adw.ApplicationWindow):
             return
         if self.flow_stage == 'usb':
             self.proceed_usb_confirm()
-            return
-        if not self._folder_chosen:
-            self.ask_workdir()
             return
         self.ask_pkg_permission()
 

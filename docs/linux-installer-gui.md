@@ -10,7 +10,7 @@ python3 tools/anathema-linux-installer-gui.py
 
 ## Automatic flow (the big Start button runs all of it)
 
-1. **Working folder** — on open the app asks you to select a folder; it only works inside that folder (changeable later in the Files setting).
+1. **Working folder** — fixed at `~/linux-anathema` (shown in the Files section; there is no folder picker).
 2. **Permission to fetch** the Apple `InstallAssistant.pkg` (macOS 27.3 beta 3, 26C5056a, ~19 GB) from Apple's CDN.
 3. **Unpack only what's needed** (`SharedSupport.dmg`), then **delete the .pkg**.
 4. **Permission to make the loader locally** — builds the EFI loader with cargo (via `pkexec` if needed).
