@@ -166,8 +166,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         g = Adw.PreferencesGroup(title='1 · Choose USB drive')
         self.disk_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.disk_list.add_css_class('boxed-list')
+        self.disk_list.connect('row-selected', lambda *_: self.update_selected_label())
         g.add(self.disk_list)
         box.append(g)
+        self.selected_label = Gtk.Label(label='No drive selected', halign=Gtk.Align.START, xalign=0)
+        self.selected_label.add_css_class('dim-label')
+        box.append(self.selected_label)
         row = Gtk.Box(spacing=8, halign=Gtk.Align.START)
         ref = Gtk.Button(label='Refresh drives')
         ref.connect('clicked', lambda *_: self.refresh_disks())
@@ -291,6 +295,9 @@ class InstallerWindow(Adw.ApplicationWindow):
                 self.pkg_path = p
                 self.pkg_row.set_subtitle(p)
                 self.log(f'Selected macOS installer file: {p}')
+            else:
+                self.toastm('Could not read the selected file — please try again.')
+                self.log('File picker returned no path — selection ignored, nothing downloaded yet.')
         dlg.open(self, None, done)
 
     def detect_github_repo(self):
@@ -543,6 +550,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             row = Adw.ActionRow(title='No USB drive detected', subtitle='Plug in a 16 GB+ USB drive, then click Refresh.')
             row.add_prefix(Gtk.Image.new_from_icon_name('media-removable-symbolic'))
             self.disk_list.append(row)
+            self.update_selected_label()
             return
         for d in self.disks:
             sub = f"{d['path']} • {human(d['size'])} • {d['model']}"
@@ -558,6 +566,18 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.log(f'USB auto-selected: {usable[0]["path"]} ({usable[0]["name"]})')
         elif self.disks:
             self.disk_list.select_row(self.disk_list.get_row_at_index(0))
+        self.update_selected_label()
+
+    def update_selected_label(self):
+        if not hasattr(self, 'selected_label'):
+            return
+        d = self.selected_usb()
+        if d:
+            self.selected_label.set_text(f'✓ Selected: {d["path"]} ({d["name"]}) · {human(d["size"])} · {d["model"]}')
+            self.selected_label.remove_css_class('dim-label')
+        else:
+            self.selected_label.set_text('No drive selected — plug in a USB and click Refresh.')
+            self.selected_label.add_css_class('dim-label')
 
     def unmount_selected(self):
         d = self.selected_usb()
@@ -856,7 +876,13 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def ask_pkg_permission(self):
         self.flow_stage = 'pkg'
-        self.ask_permission('Fetch macOS 27 installer?', f'Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n{PKG_URL}', self.fetch_pkg)
+        sel = getattr(self, 'pkg_path', None)
+        if sel and Path(sel).exists():
+            self.ask_permission('Use your selected installer file?', f'Use this file you selected (no download)?\n\n{sel}', self.fetch_pkg, allow_label='Use selected file')
+        elif (self.cache_dir() / 'SharedSupport.dmg').exists():
+            self.ask_permission('Reuse unpacked installer?', f'SharedSupport.dmg is already in the working folder — reuse it (no download)?\n\n{self.cache_dir() / "SharedSupport.dmg"}', self.fetch_pkg, allow_label='Reuse it')
+        else:
+            self.ask_permission('Fetch macOS 27 installer?', f'Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n{PKG_URL}', self.fetch_pkg)
 
     def fetch_pkg(self):
         # User-selected .pkg / SharedSupport.dmg wins over downloading.
