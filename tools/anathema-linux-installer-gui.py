@@ -1260,10 +1260,15 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.queue.put(('log', f'Copied pipeline wrapper into official source tree: {src_script}'))
                 except Exception as e:
                     self.queue.put(('log', f'Could not copy pipeline wrapper into official source: {e}'))
-            if src_script.exists():
-                rc = self._stream_queue(['bash', str(src / 'tools/m27/r273/pipeline/min50gb.sh'), 'no-tahoe'], env=env, cwd=src)
-            else:
-                rc = self._stream_queue(['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe'], env=env)
+            # Run the pipeline on a single CPU core: m27src's parallel
+            # payload decoder otherwise OOMs on low-RAM machines (exit 137).
+            # available_parallelism() respects sched affinity, so taskset -c 0
+            # makes every decoder in the pipeline single-threaded.
+            pipe_cmd = ['bash', str(src_script), 'no-tahoe'] if src_script.exists() else ['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe']
+            if shutil.which('taskset'):
+                self.queue.put(('log', 'Limiting pipeline to 1 CPU core (taskset) to avoid OOM during payload extraction…'))
+                pipe_cmd = ['taskset', '-c', '0'] + pipe_cmd
+            rc = self._stream_queue(pipe_cmd, env=env, cwd=src if src_script.exists() else REPO)
             self.queue.put(('userland_done', rc))
         threading.Thread(target=work_fn, daemon=True).start()
 
