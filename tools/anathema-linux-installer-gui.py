@@ -1028,8 +1028,11 @@ class InstallerWindow(Adw.ApplicationWindow):
                 self.queue.put(('log', 'Building loader locally with cargo (as your user)…'))
                 rc = self._stream_queue(['cargo', 'build', '--locked', '--release', '-p', 'anathema-xboot', '--target', 'x86_64-unknown-uefi'], cwd=src)
                 if rc == 0:
-                    self.queue.put(('log', 'Building installer CLI locally…'))
-                    rc = self._stream_queue(['cargo', 'build', '--locked', '--release', '-p', 'anathema-setup', '--bin', 'anathema-linux-install'], cwd=src)
+                    # CLI is our fork's addition (not in official source): best-effort only.
+                    self.queue.put(('log', 'Building installer CLI locally (best-effort; bundled/local CLI is used if this is unavailable)…'))
+                    cli_rc = self._stream_queue(['cargo', 'build', '--locked', '--release', '-p', 'anathema-setup', '--bin', 'anathema-linux-install'], cwd=src)
+                    if cli_rc != 0:
+                        self.queue.put(('log', 'Warning: CLI not built from official source (expected — it is not upstream). Continuing with bundled/local CLI.'))
             except Exception as e:
                 self.queue.put(('log', f'Loader fetch/build failed: {e}'))
                 rc = 1
