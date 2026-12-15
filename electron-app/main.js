@@ -510,6 +510,55 @@ ipcMain.handle('eject', async (_e, dev) => {
   const cmd = which('udisksctl') ? ['udisksctl', 'eject', '-b', dev] : ['pkexec', 'eject', dev];
   return run(cmd[0], cmd.slice(1));
 });
+
+function mountEntriesFor(dev) {
+  const name = path.basename(dev);
+  const entries = [];
+  try {
+    for (const line of fs.readFileSync('/proc/mounts', 'utf8').split('\n')) {
+      const parts = line.split(/\s+/);
+      if (parts.length >= 2 && parts[0].startsWith(`/dev/${name}`)) entries.push({ src: parts[0], mp: parts[1].replace(/\\040/g, ' ') });
+    }
+  } catch {}
+  return entries;
+}
+function runCapture(cmd, args) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { env: { ...process.env } });
+    let out = '';
+    if (p.stdout) p.stdout.on('data', (d) => { out += d.toString(); });
+    if (p.stderr) p.stderr.on('data', (d) => { out += d.toString(); });
+    p.on('error', (e) => resolve({ code: 1, out: e.message }));
+    p.on('close', (code) => resolve({ code: code == null ? 1 : code, out: out.trim() }));
+  });
+}
+async function unmountDisk(dev) {
+  const lines = [];
+  let entries = mountEntriesFor(dev);
+  if (!entries.length) return { ok: true, already: true, lines: [`${dev} is not mounted (checked /proc/mounts just now).`], remaining: [] };
+  for (const e of [...entries].reverse()) {
+    let done = false;
+    if (which('udisksctl')) {
+      const r = await runCapture('udisksctl', ['unmount', '-b', e.src, '--no-user-interaction']);
+      lines.push(`udisksctl unmount ${e.src}: ${r.out || ('exit ' + r.code)}`);
+      done = r.code === 0;
+    }
+    if (!done) {
+      const r = await runCapture('umount', [e.mp]);
+      lines.push(`umount ${e.mp}: ${r.out || ('exit ' + r.code)}`);
+      done = r.code === 0;
+    }
+    if (!done && which('pkexec')) {
+      const r = await runCapture('pkexec', ['umount', e.mp]);
+      lines.push(`pkexec umount ${e.mp}: ${r.out || ('exit ' + r.code)}`);
+      done = r.code === 0;
+    }
+    if (!done) lines.push(`FAILED to unmount ${e.src} at ${e.mp} — it may be busy (open files/terminal in it?).`);
+  }
+  entries = mountEntriesFor(dev);
+  return { ok: entries.length === 0, already: false, lines, remaining: entries.map((e) => e.mp) };
+}
+ipcMain.handle('unmount', (_e, dev) => unmountDisk(dev));
 ipcMain.handle('clean-cache', async () => {
   let freed = 0, count = 0;
   for (const f of fs.readdirSync(WORKDIR)) {

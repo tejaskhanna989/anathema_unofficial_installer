@@ -255,13 +255,21 @@ $('transferSw').addEventListener('change', (e) => { if (e.target.checked && !tra
 $('refreshBtn').addEventListener('click', refreshDisks);
 $('unmountBtn').addEventListener('click', async () => {
   if (!selectedDisk) { await showModal({ title: 'No drive selected', text: 'Select a USB drive first.', okLabel: 'OK', cancelLabel: 'Cancel' }); return; }
-  if (!selectedDisk.mounts.length) { appendLog(`${selectedDisk.path} is not mounted.`); await refreshDisks(); return; }
-  for (const mp of selectedDisk.mounts) {
-    appendLog('Unmounting ' + mp + '…');
-    await window.api.eject(selectedDisk.path);
-    break;
-  }
+  const btn = $('unmountBtn');
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = 'Unmounting…';
+  appendLog(`Unmounting ${selectedDisk.path} (re-checking mounts)…`);
+  const res = await window.api.unmount(selectedDisk.path).catch((e) => ({ ok: false, lines: [String(e)] }));
+  for (const line of (res.lines || [])) appendLog(line);
   await refreshDisks();
+  btn.disabled = false;
+  btn.textContent = oldText;
+  if (res.ok) {
+    appendLog(res.already ? `${selectedDisk.path} was already unmounted.` : `${selectedDisk.path} unmounted successfully.`);
+  } else {
+    await showModal({ title: 'Unmount failed', text: `${selectedDisk.path} is still mounted at ${(res.remaining || []).join(', ') || 'unknown'}:\n\n${(res.lines || []).join('\n')}\n\nClose any file manager/terminal using the drive, then try again.`, okLabel: 'OK', cancelLabel: 'Cancel' });
+  }
 });
 $('tlClose').addEventListener('click', () => window.api.windowClose());
 $('tlMin').addEventListener('click', () => window.api.windowMinimize());
@@ -277,9 +285,9 @@ document.addEventListener('keydown', (e) => {
 $('openFolderBtn').addEventListener('click', () => window.api.openFolder(WORKDIR));
 $('ejectBtn').addEventListener('click', async () => {
   if (!selectedDisk) { await showModal({ title: 'No drive selected', text: 'Select a USB drive first.', okLabel: 'OK', cancelLabel: 'Cancel' }); return; }
-  await window.api.eject(selectedDisk.path);
+  const code = await window.api.eject(selectedDisk.path);
   await refreshDisks();
-  appendLog('Drive ejected: ' + selectedDisk.path);
+  appendLog(code === 0 ? 'Drive ejected: ' + selectedDisk.path : `Eject failed (exit ${code}) — try Unmount drive on the USB step first.`);
 });
 $('cleanCacheBtn').addEventListener('click', async () => {
   const ok = await showModal({ title: 'Clean cache?', text: 'Delete everything in ~/linux-anathema except SharedSupport.dmg?', okLabel: 'Clean cache', cancelLabel: 'Cancel', okClass: 'primary' });
@@ -339,7 +347,7 @@ function startFlash() {
 function stopFlash() { if (flashTimer) { clearInterval(flashTimer); flashTimer = null; } $('banner').classList.remove('warn-b'); }
 window.__confirmMode = 'twice';
 // ---- Personalisation prefs: theme (light/dark/auto), glass/blur sliders, persisted ----
-const UI_DEFAULTS = { blurPx: 28, glassPct: 52, glassBlurPx: 30, glassSatPct: 170, subtextDark: 62, cardRadiusPx: 28, btnRadiusPx: 40, shadowPct: 28, brightPct: 96, fontPct: 100, groupPct: null, accent: '#0a84ff', themeMode: 'auto', animations: true };
+const UI_DEFAULTS = { blurPx: 28, glassPct: 52, glassBlurPx: 30, glassSatPct: 170, subtextDark: 62, textDark: 88, borderPct: 60, panelRadiusPx: 18, inputRadiusPx: 8, cardWidthPx: 800, densityPct: 100, logFsPx: 12, animSpeedPct: 100, cardRadiusPx: 28, btnRadiusPx: 40, shadowPct: 28, brightPct: 96, fontPct: 100, groupPct: null, accent: '#0a84ff', themeMode: 'auto', animations: true };
 let uiPrefs = { ...UI_DEFAULTS };
 try { const stored = JSON.parse(localStorage.getItem('anathema.ui.prefs') || '{}'); uiPrefs = { ...UI_DEFAULTS, ...stored }; } catch {}
 // migrate old select-based prefs (blur: "28px", glassAlpha: 0.52)
@@ -366,6 +374,13 @@ function applyUiPrefs() {
   r.setProperty('--glass-blur', d.glassBlurPx + 'px');
   r.setProperty('--glass-sat', String(d.glassSatPct / 100));
   r.setProperty('--accent', d.accent);
+  r.setProperty('--border-alpha', String(d.borderPct / 100));
+  r.setProperty('--panel-radius', d.panelRadiusPx + 'px');
+  r.setProperty('--input-radius', d.inputRadiusPx + 'px');
+  r.setProperty('--card-width', d.cardWidthPx + 'px');
+  r.setProperty('--density', String(d.densityPct / 100));
+  r.setProperty('--log-fs', d.logFsPx + 'px');
+  r.setProperty('--anim-speed', String(d.animSpeedPct / 100));
   r.setProperty('--card-radius', d.cardRadiusPx + 'px');
   r.setProperty('--btn-radius', d.btnRadiusPx >= 40 ? '999px' : d.btnRadiusPx + 'px');
   r.setProperty('--shadow-alpha', String(d.shadowPct / 100));
@@ -375,7 +390,8 @@ function applyUiPrefs() {
   const darkMode = theme === 'dark';
   document.body.classList.toggle('theme-dark', darkMode);
   document.body.classList.toggle('theme-light', !darkMode);
-  if (darkMode) { const v = Math.min(238, Math.round(150 + d.subtextDark * 0.8)); r.setProperty('--subtext', `rgb(${v},${v},${v + 4})`); } else { r.setProperty('--subtext', subtextColor(d.subtextDark)); }
+  if (darkMode) { const v = Math.min(238, Math.round(150 + d.subtextDark * 0.8)); r.setProperty('--subtext', `rgb(${v},${v},${v + 4})`); const mv = Math.min(242, Math.round(120 + d.textDark * 1.15)); r.setProperty('--main-text', `rgb(${mv},${mv},${mv + 4})`); }
+  else { r.setProperty('--subtext', subtextColor(d.subtextDark)); const mv = Math.max(10, Math.round(190 - d.textDark * 1.8)); r.setProperty('--main-text', `rgb(${mv},${mv},${mv + 3})`); }
   document.querySelectorAll('[data-theme-mode]').forEach((b) => b.classList.toggle('active', b.dataset.themeMode === (d.themeMode || 'auto')));
   const bg = document.getElementById('bg');
   if (bg) { const want = darkMode ? '../assets/ggd.jpg' : '../assets/gg.jpg'; if (bg.dataset.theme !== theme) { bg.dataset.theme = theme; bg.src = want; } bg.style.display = ''; }
@@ -392,6 +408,15 @@ function applyUiPrefs() {
   setSlider('uiBrightRange', d.brightPct); setVal('uiBrightVal', d.brightPct + '%');
   setSlider('uiFontRange', d.fontPct); setVal('uiFontVal', d.fontPct + '%');
   setSlider('uiGroupRange', d.groupPct != null ? d.groupPct : Math.max(10, d.glassPct - 10)); setVal('uiGroupVal', (d.groupPct != null ? d.groupPct : Math.max(10, d.glassPct - 10)) + '%');
+  setSlider('uiTextRange', d.textDark); setVal('uiTextVal', d.textDark + '%');
+  setSlider('uiBorderRange', d.borderPct); setVal('uiBorderVal', d.borderPct + '%');
+  setSlider('uiPanelRange', d.panelRadiusPx); setVal('uiPanelVal', d.panelRadiusPx + 'px');
+  setSlider('uiInputRange', d.inputRadiusPx); setVal('uiInputVal', d.inputRadiusPx + 'px');
+  setSlider('uiWidthRange', d.cardWidthPx); setVal('uiWidthVal', d.cardWidthPx + 'px');
+  setSlider('uiDensityRange', d.densityPct); setVal('uiDensityVal', d.densityPct + '%');
+  setSlider('uiLogFsRange', d.logFsPx); setVal('uiLogFsVal', d.logFsPx + 'px');
+  setSlider('uiAnimSpeedRange', d.animSpeedPct); setVal('uiAnimSpeedVal', d.animSpeedPct + '%');
+  if ($('accentColor')) $('accentColor').value = d.accent;
 }
 function saveUiPrefs() { try { localStorage.setItem('anathema.ui.prefs', JSON.stringify(uiPrefs)); } catch {} }
 function bindSlider(id, key) {
@@ -417,6 +442,24 @@ document.querySelectorAll('[data-theme-mode]').forEach((btn) => {
 if (window.api && window.api.systemDark) window.api.systemDark().then((dark) => { systemDark = !!dark; applyUiPrefs(); }).catch(() => {});
 if (window.api && window.api.onThemeUpdated) window.api.onThemeUpdated((dark) => { systemDark = !!dark; applyUiPrefs(); });
 try { const mq = window.matchMedia('(prefers-color-scheme: dark)'); const onMq = (e) => { systemDark = e.matches; applyUiPrefs(); }; if (mq.addEventListener) mq.addEventListener('change', onMq); } catch {}
+bindSlider('uiTextRange', 'textDark');
+bindSlider('uiBorderRange', 'borderPct');
+bindSlider('uiPanelRange', 'panelRadiusPx');
+bindSlider('uiInputRange', 'inputRadiusPx');
+bindSlider('uiWidthRange', 'cardWidthPx');
+bindSlider('uiDensityRange', 'densityPct');
+bindSlider('uiLogFsRange', 'logFsPx');
+bindSlider('uiAnimSpeedRange', 'animSpeedPct');
+if ($('accentColor')) $('accentColor').addEventListener('input', (e) => { uiPrefs.accent = e.target.value; applyUiPrefs(); saveUiPrefs(); });
+const GLASS_PRESETS = {
+  clear: { glassPct: 28, glassBlurPx: 18, glassSatPct: 140, groupPct: 20 },
+  balanced: { glassPct: 52, glassBlurPx: 30, glassSatPct: 170, groupPct: null },
+  frosted: { glassPct: 74, glassBlurPx: 40, glassSatPct: 180, groupPct: 64 },
+  solid: { glassPct: 96, glassBlurPx: 30, glassSatPct: 120, groupPct: 90 },
+};
+document.querySelectorAll('[data-preset]').forEach((btn) => {
+  btn.addEventListener('click', () => { const pr = GLASS_PRESETS[btn.dataset.preset]; if (pr) { Object.assign(uiPrefs, pr); applyUiPrefs(); saveUiPrefs(); appendLog('Glass preset applied: ' + btn.dataset.preset + '.'); } });
+});
 $('uiResetBtn').addEventListener('click', async () => {
   const ok = await showModal({ title: 'Reset UI customisation?', text: 'Restore all Personalisation values to defaults (real Settings like build/flash options are untouched).', okLabel: 'Reset UI', cancelLabel: 'Cancel' });
   if (!ok) return;

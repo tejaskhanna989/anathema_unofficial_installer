@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   startFlow: (cfg) => ipcRenderer.invoke('start-flow', cfg),
   pkexecConfirm: () => ipcRenderer.invoke('pkexec-confirm'),
   eject: (dev) => ipcRenderer.invoke('eject', dev),
+  unmount: (dev) => ipcRenderer.invoke('unmount', dev),
   openFolder: (p) => ipcRenderer.invoke('open-folder', p),
   cleanCache: (dir) => ipcRenderer.invoke('clean-cache', dir),
   saveLog: (text) => ipcRenderer.invoke('save-log', text),
