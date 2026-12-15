@@ -878,7 +878,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.flow_stage = 'pkg'
         sel = getattr(self, 'pkg_path', None)
         if sel and Path(sel).exists():
-            self.ask_permission('Use your selected installer file?', f'Use this file you selected (no download)?\n\n{sel}', self.fetch_pkg, allow_label='Use selected file')
+            if str(sel).lower().endswith('.dmg'):
+                self.ask_permission('Move installer file?', f'Move the selected SharedSupport.dmg into the working folder ~/linux-anathema?\n\n{sel}\n\nSaying no will stop setup.', self.fetch_pkg, allow_label='Move it')
+            else:
+                self.ask_permission('Move installer file?', f'Move the selected .pkg into the working folder ~/linux-anathema and use it?\n\n{sel}\n\nSaying no will stop setup.', self.fetch_pkg, allow_label='Move & use it')
         elif (self.cache_dir() / 'SharedSupport.dmg').exists():
             self.ask_permission('Reuse unpacked installer?', f'SharedSupport.dmg is already in the working folder — reuse it (no download)?\n\n{self.cache_dir() / "SharedSupport.dmg"}', self.fetch_pkg, allow_label='Reuse it')
         else:
@@ -908,8 +911,26 @@ class InstallerWindow(Adw.ApplicationWindow):
                         self.queue.put(('pkg_failed', str(e)))
                 threading.Thread(target=move_work, daemon=True).start()
                 return
-            self.log(f'Using selected installer file: {self.pkg_path}')
-            self.queue.put(('pkg_done', str(self.pkg_path)))
+            # Selected .pkg: move it into the working folder first (the
+            # permission dialog already asked; saying no halts via cancel).
+            dest_pkg = self.cache_dir() / 'InstallAssistant.pkg'
+            dest_pkg.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                same_pkg = sel.resolve() == dest_pkg.resolve()
+            except Exception:
+                same_pkg = str(sel) == str(dest_pkg)
+            if same_pkg:
+                self.log(f'Using selected installer file: {self.pkg_path}')
+                self.queue.put(('pkg_done', str(self.pkg_path)))
+                return
+            self.log(f'Moving selected .pkg into working folder: {sel} -> {dest_pkg}')
+            def move_pkg():
+                try:
+                    shutil.move(str(sel), str(dest_pkg))
+                    self.queue.put(('pkg_done', str(dest_pkg)))
+                except Exception as e:
+                    self.queue.put(('pkg_failed', str(e)))
+            threading.Thread(target=move_pkg, daemon=True).start()
             return
         dest = self.cache_dir() / 'InstallAssistant.pkg'
         if (self.cache_dir() / 'SharedSupport.dmg').exists():

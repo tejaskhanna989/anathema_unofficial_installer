@@ -25,5 +25,6 @@ if [ ! -x "$TOOL" ]; then
   curl -fL -o "$TOOL" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
   chmod +x "$TOOL"
 fi
-ARCH=x86_64 "$TOOL" --appimage-extract-and-run "$APP" "$OUT"
+ARCH=x86_64 "$TOOL" --appimage-extract-and-run "$APP" "$OUT.tmp.$$"
+mv -f "$OUT.tmp.$$" "$OUT"
 ls -lh "$OUT"
