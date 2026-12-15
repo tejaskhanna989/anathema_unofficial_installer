@@ -9,7 +9,7 @@ use std::io::{self, Read};
 use std::sync::{Arc, Mutex};
 
 const SECTOR: u64 = 512;
-const CACHE_CHUNKS: usize = 64;
+const CACHE_CHUNKS: usize = 4; // low-memory: sequential extraction reuses little; 64 chunks OOMs on 8 GB machines
 
 #[derive(Debug, Clone)]
 pub struct Partition {
@@ -186,8 +186,24 @@ impl ReadAt for PartitionReader {
             buf[..n].fill(0);
             return Ok(n);
         }
-        let data = self.chunk_bytes(i)?;
         let at = (offset - start) as usize;
+        let raw = (c.sectors * SECTOR) as usize;
+        // Giant raw chunks (a 13 GiB one exists in SharedSupport.dmg): read the
+        // requested range directly instead of materializing the whole chunk.
+        if c.kind == 0x1 {
+            return self.r.read_at(c.offset + at as u64, &mut buf[..n]);
+        }
+        // Giant zlib chunks: stream-decode and skip to the range, bounded memory.
+        if c.kind == 0x8000_0005 && raw > (8 << 20) {
+            use crate::readat::Cursor;
+            let src = Cursor::new(&*self.r, c.offset, c.offset + c.length);
+            let mut dec = flate2::read::ZlibDecoder::new(src);
+            if at > 0 {
+                std::io::copy(&mut dec.by_ref().take(at as u64), &mut std::io::sink())?;
+            }
+            return dec.read(&mut buf[..n]);
+        }
+        let data = self.chunk_bytes(i)?;
         buf[..n].copy_from_slice(&data[at..at + n]);
         Ok(n)
     }

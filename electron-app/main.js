@@ -213,8 +213,31 @@ function patchWorkingCopy(src, cfg) {
   if (fs.existsSync(udifRs)) {
     try {
       const t = fs.readFileSync(udifRs, 'utf8');
-      const patched = t.replace(/const CACHE_CHUNKS: usize = \d+;/, `const CACHE_CHUNKS: usize = ${cfg.cacheChunks || 16}; // installer setting`);
-      if (patched !== t) { fs.writeFileSync(udifRs, patched); log(`UDIF chunk cache set to ${cfg.cacheChunks || 16} in working copy.`); }
+      let patched = t.replace(/const CACHE_CHUNKS: usize = \d+;/, `const CACHE_CHUNKS: usize = ${cfg.cacheChunks || 16}; // installer setting`);
+      // Streaming giant-chunk reads: a 13 GiB raw UDIF chunk in SharedSupport.dmg
+      // otherwise gets materialized whole (OOM) to serve small ranged reads.
+      const udifTailOld = '        let data = self.chunk_bytes(i)?;\n        let at = (offset - start) as usize;\n        buf[..n].copy_from_slice(&data[at..at + n]);\n        Ok(n)';
+      const udifTailNew = [
+        '        let at = (offset - start) as usize;',
+        '        let raw = (c.sectors * SECTOR) as usize;',
+        '        if c.kind == 0x1 {',
+        '            return self.r.read_at(c.offset + at as u64, &mut buf[..n]);',
+        '        }',
+        '        if c.kind == 0x8000_0005 && raw > (8 << 20) {',
+        '            use crate::readat::Cursor;',
+        '            let src = Cursor::new(&*self.r, c.offset, c.offset + c.length);',
+        '            let mut dec = flate2::read::ZlibDecoder::new(src);',
+        '            if at > 0 {',
+        '                std::io::copy(&mut dec.by_ref().take(at as u64), &mut std::io::sink())?;',
+        '            }',
+        '            return dec.read(&mut buf[..n]);',
+        '        }',
+        '        let data = self.chunk_bytes(i)?;',
+        '        buf[..n].copy_from_slice(&data[at..at + n]);',
+        '        Ok(n)',
+      ].join('\n');
+      if (patched.includes(udifTailOld)) patched = patched.replace(udifTailOld, udifTailNew);
+      if (patched !== t) { fs.writeFileSync(udifRs, patched); log(`UDIF chunk cache set to ${cfg.cacheChunks || 16} and streaming giant-chunk reads enabled in working copy.`); }
     } catch (e) { log(`Could not patch UDIF cache size: ${e.message}`); }
   }
 }
