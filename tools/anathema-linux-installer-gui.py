@@ -1233,10 +1233,22 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.queue.put(('log', 'pkexec not found — cannot confirm click-only mode.'))
                     self.queue.put(('click_pkexec_done', 1))
                     return
+                # Named no-op helper so the polkit prompt reads clearly
+                # ("...run '.../confirm-click-only-flashing.sh' as root")
+                # instead of the confusing "/usr/bin/true".
+                helper = self.cache_dir() / 'confirm-click-only-flashing.sh'
+                prog = 'true'
+                try:
+                    helper.parent.mkdir(parents=True, exist_ok=True)
+                    helper.write_text('#!/bin/sh\n# Identity confirmation only - intentionally does nothing.\nexit 0\n')
+                    helper.chmod(0o755)
+                    prog = str(helper)
+                except Exception:
+                    prog = 'true'
                 rc = 0
                 for n in (1, 2):
                     self.queue.put(('log', f'Password confirmation {n}/2 (pkexec)…'))
-                    rc = self._stream_queue(['pkexec', 'true'])
+                    rc = self._stream_queue(['pkexec', prog])
                     if rc != 0:
                         break
                 self.queue.put(('click_pkexec_done', rc))
