@@ -95,6 +95,28 @@ def logo_picture(width=144, height=144):
     return img
 
 
+def svg_picture(svg, width=-1, height=-1):
+    try:
+        data = GLib.Bytes.new(svg.encode('utf-8'))
+        tex = Gdk.Texture.new_from_bytes(data)
+        pic = Gtk.Picture.new_for_paintable(tex)
+        pic.set_can_shrink(True)
+        pic.set_content_fit(Gtk.ContentFit.CONTAIN)
+        if width > 0:
+            pic.set_size_request(width, height)
+        return pic
+    except Exception:
+        img = Gtk.Image.new_from_icon_name('system-software-install-symbolic')
+        img.set_pixel_size(72)
+        return img
+
+USB_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 110"><rect x="55" y="8" width="50" height="18" rx="4" fill="none" stroke="#0a84ff" stroke-width="5"/><rect x="38" y="26" width="84" height="66" rx="14" fill="none" stroke="#0a84ff" stroke-width="5"/><circle cx="80" cy="59" r="13" fill="none" stroke="#0a84ff" stroke-width="5"/><path d="M80 50v18M71 59h18" stroke="#0a84ff" stroke-width="5" stroke-linecap="round"/></svg>"""
+
+FOLDER_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><path d="M14 26a6 6 0 0 1 6-6h18l8 9h30a6 6 0 0 1 6 6v38a6 6 0 0 1-6 6H20a6 6 0 0 1-6-6z" fill="none" stroke="#0a84ff" stroke-width="5" stroke-linejoin="round"/></svg>"""
+SLIDERS_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><g stroke="#0a84ff" stroke-width="5" stroke-linecap="round"><line x1="16" y1="30" x2="80" y2="30"/><line x1="16" y1="48" x2="80" y2="48"/><line x1="16" y1="66" x2="80" y2="66"/></g><g fill="#0a84ff"><circle cx="34" cy="30" r="7"/><circle cx="60" cy="48" r="7"/><circle cx="44" cy="66" r="7"/></g></svg>"""
+BOLT_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><path d="M54 8 22 52h20l-6 36 36-48H50z" fill="none" stroke="#0a84ff" stroke-width="5" stroke-linejoin="round"/></svg>"""
+GEAR_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><g fill="none" stroke="#0a84ff" stroke-width="5" stroke-linecap="round"><circle cx="48" cy="48" r="14"/><path d="M48 10v12M48 74v12M10 48h12M74 48h12M21 21l9 9M66 66l9 9M75 21l-9 9M30 66l-9 9"/></g></svg>"""
+
 class InstallerWindow(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app)
@@ -102,7 +124,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.set_default_size(1280, 860)
         try:
             css = Gtk.CssProvider()
-            css.load_from_data(b'@keyframes clickwarn { 0% { background-color: #c01c28; } 50% { background-color: #6e0d16; } 100% { background-color: #c01c28; } } .click-warn { animation: clickwarn 1s linear infinite; } .setup-card { background-color: rgba(251,251,253,0.96); border-radius: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.35); padding: 36px; color: #1d1d1f; } .setup-title { font-size: 30px; font-weight: 700; color: #1d1d1f; } .setup-bg { background: linear-gradient(135deg, #7a6a8a, #3a4a6b); } .setup-continue { background-color: #e8e8ed; color: #1d1d1f; padding: 10px 26px; font-weight: 600; } .setup-skip { color: #0066cc; font-weight: 600; }')
+            css.load_from_data(b'@keyframes clickwarn { 0% { background-color: #c01c28; } 50% { background-color: #6e0d16; } 100% { background-color: #c01c28; } } .click-warn { animation: clickwarn 1s linear infinite; } .setup-card { background-color: rgba(251,251,253,0.96); border-radius: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.35); padding: 36px; color: #1d1d1f; } .setup-title { font-size: 30px; font-weight: 700; color: #1d1d1f; } .setup-bg { background: linear-gradient(135deg, #7a6a8a, #3a4a6b); } .setup-continue { background-color: #e8e8ed; color: #1d1d1f; padding: 10px 26px; font-weight: 600; } .setup-skip { color: #0066cc; font-weight: 600; } .tl-btn { min-width: 14px; min-height: 14px; padding: 0; border-radius: 999px; border: none; box-shadow: inset 0 0 3px rgba(0,0,0,0.25); } .tl-close { background-color: #ff5f57; } .tl-min { background-color: #febc2e; } .tl-max { background-color: #28c840; } .setup-card label, .setup-card row, .setup-card entry { color: #1d1d1f; } .log-dark textview, .log-dark textview text { background-color: #1e1e1e; color: #e8e8e8; }')
             Gdk.Display.get_default().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         except Exception:
             pass
@@ -169,7 +191,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                        halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
                        margin_top=36, margin_bottom=36, margin_start=36, margin_end=36)
         card.add_css_class('setup-card')
-        card.set_size_request(780, -1)
+        card.set_size_request(800, 760)
         overlay.add_overlay(card)
 
         # Card top row: back chevron (left) · gear + Skip (right)
@@ -179,6 +201,19 @@ class InstallerWindow(Adw.ApplicationWindow):
         self._back_btn.set_tooltip_text('Back')
         self._back_btn.set_visible(False)
         self._back_btn.connect('clicked', lambda *_: self.show_step(self._step_idx - 1))
+        for cls, tip, act in (
+            ('tl-close', 'Close', lambda *_: self.destroy()),
+            ('tl-min', 'Minimize', lambda *_: self.minimize()),
+            ('tl-max', 'Maximize / unmaximize', lambda *_: (self.unmaximize() if self.is_maximized() else self.maximize())),
+        ):
+            tb = Gtk.Button()
+            tb.add_css_class('tl-btn')
+            tb.add_css_class(cls)
+            tb.set_tooltip_text(tip)
+            tb.set_size_request(14, 14)
+            tb.connect('clicked', act)
+            topbar.append(tb)
+        topbar.append(Gtk.Box(spacing=0, margin_start=4, margin_end=4))
         topbar.append(self._back_btn)
         topbar.append(Gtk.Box(hexpand=True))
         set_btn = Gtk.Button(icon_name='preferences-system-symbolic')
@@ -232,6 +267,7 @@ class InstallerWindow(Adw.ApplicationWindow):
 
         # --- Step 1: Source (files + options) ---
         s1 = step_page()
+        _ic = svg_picture(FOLDER_SVG, 72, 72); _ic.set_halign(Gtk.Align.CENTER); s1.append(_ic)
         s1.append(step_heading('Choose Your Installer Source', 'Select a macOS installer file below, or let the app download it for you.'))
         g = Adw.PreferencesGroup(title='Files')
         self.files_row = Adw.ActionRow(title='Working folder (always)', subtitle=str(DEFAULT_CACHE))
@@ -243,6 +279,9 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.pkg_row.set_activatable_widget(bpkg)
         g.add(self.pkg_row)
         s1.append(g)
+        s2o = step_page()
+        _ic = svg_picture(SLIDERS_SVG, 72, 72); _ic.set_halign(Gtk.Align.CENTER); s2o.append(_ic)
+        s2o.append(step_heading('Options', 'How the build and flash should behave on this PC.'))
         g = Adw.PreferencesGroup(title='Options')
         self.transfer_row = Adw.SwitchRow(title='Use a file built on a powerful PC', subtitle='Select a finished installer image (.img) or APFS container (.container.img) transferred here — the app flashes it without building the userland.')
         self.transfer_row.set_active(False)
@@ -257,12 +296,14 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.preflight_row = Adw.SwitchRow(title='Skip pipeline KVM/OVMF preflight', subtitle='This flow stops at the container; the QEMU check is separate and optional.')
         self.preflight_row.set_active(True)
         g.add(self.preflight_row)
-        s1.append(g)
+        s2o.append(g)
+        self.card_stack.add_named(s2o, 'card2')
         self.card_stack.add_named(s1, 'card1')
 
         # --- Step 2: USB + flash options ---
         s2 = step_page()
-        s2.append(step_heading('Choose USB & Flash Options', 'Select a drive, review the switches, then continue.'))
+        _ic = svg_picture(USB_SVG, 130, 90); _ic.set_halign(Gtk.Align.CENTER); s2.append(_ic)
+        s2.append(step_heading('Choose USB Drive', 'Select a drive, then continue.'))
         g = Adw.PreferencesGroup(title='1 · Choose USB drive')
         self.disk_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.disk_list.add_css_class('boxed-list')
@@ -283,6 +324,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.unmount_button.connect('clicked', lambda *_: self.unmount_selected())
         row.append(self.unmount_button)
         s2.append(row)
+        self.card_stack.add_named(s2, 'card3')
+        s4 = step_page()
+        _ic = svg_picture(BOLT_SVG, 72, 72); _ic.set_halign(Gtk.Align.CENTER); s4.append(_ic)
+        s4.append(step_heading('Flash Options', 'Review dry-run and the optional QEMU sanity check.'))
         g = Adw.PreferencesGroup(title='2 · Flash USB')
         self.dry_row = Adw.SwitchRow(title='Dry run (recommended first time)', subtitle='Builds everything but does not erase the USB. Turn off only when ready to write for real.')
         self.dry_row.set_active(True)
@@ -292,11 +337,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         g.add(self.qemu_row)
         self.confirm_row = Adw.EntryRow(title='For a real write, type USB disk name (example: sdb)')
         g.add(self.confirm_row)
-        s2.append(g)
-        self.card_stack.add_named(s2, 'card2')
+        s4.append(g)
+        self.card_stack.add_named(s4, 'card4')
 
         # --- Step 3: Setup (progress + log) ---
         s3 = step_page()
+        _ic = svg_picture(GEAR_SVG, 72, 72); _ic.set_halign(Gtk.Align.CENTER); s3.append(_ic)
         s3.append(step_heading('Setting Up…', 'Live progress and log — this screen stays until setup finishes.'))
         self.prog = Gtk.ProgressBar(show_text=True)
         self.prog.set_text('Ready')
@@ -309,11 +355,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.logbuf = Gtk.TextBuffer()
         tvw = Gtk.TextView(buffer=self.logbuf, editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
         self.log_view = tvw
-        sw = Gtk.ScrolledWindow(min_content_height=300, vexpand=True)
+        tvw.add_css_class('log-dark')
+        sw = Gtk.ScrolledWindow(min_content_height=340, vexpand=True)
         sw.set_child(tvw)
         g.add(sw)
         s3.append(g)
-        self.card_stack.add_named(s3, 'card3')
+        self.card_stack.add_named(s3, 'card5')
 
         # Footer: pill Continue (bottom-right, Setup-Assistant style)
         self.start = Gtk.Button(label='Continue')
@@ -335,7 +382,7 @@ class InstallerWindow(Adw.ApplicationWindow):
     # ---------- helpers ----------
 
     def show_step(self, i):
-        i = max(0, min(3, i))
+        i = max(0, min(5, i))
         self._step_idx = i
         self.card_stack.set_visible_child_name(f'card{i}')
         if hasattr(self, '_back_btn'):
@@ -345,7 +392,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             self._skip_btn.set_visible(i < 2)
             self._skip_btn.set_sensitive(not getattr(self, '_busy_flag', False))
         if hasattr(self, 'start'):
-            self.start.set_visible(i < 3)
+            self.start.set_visible(i < 5)
             self.start.set_label('Continue')
 
     def card_next(self):
@@ -353,8 +400,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         if i == 0:
             self.show_step(1)
         elif i == 1:
-            self.source_continue()
+            self.show_step(2)
         elif i == 2:
+            self.source_continue()
+        elif i == 3:
+            self.show_step(4)
+        elif i == 4:
             self.flow_stage = 'usb'
             self.proceed_usb_confirm()
 
@@ -364,9 +415,9 @@ class InstallerWindow(Adw.ApplicationWindow):
                 self.pick_transfer_file()
                 return
             self.flow_stage = 'usb'
-            self.show_step(2)
+            self.show_step(3)
             return
-        self.show_step(3)
+        self.show_step(5)
         self.ask_pkg_permission()
 
     def skip_source_step(self):
@@ -869,7 +920,7 @@ class InstallerWindow(Adw.ApplicationWindow):
     def flash_with_efi(self, efi, skip_confirm=False, container_override=None, make_image_only=False):
         if self.proc:
             return
-        self.show_step(3)
+        self.show_step(5)
         if make_image_only:
             self._image_only_active = True
             cli = self.downloaded_cli()
@@ -1308,7 +1359,7 @@ class InstallerWindow(Adw.ApplicationWindow):
     def ask_usb_stage(self):
         self.flow_stage = 'usb'
         if not (getattr(self, 'image_only_row', None) is not None and self.image_only_row.get_active()):
-            self.show_step(2)
+            self.show_step(3)
         if getattr(self, 'image_only_row', None) is not None and self.image_only_row.get_active():
             self.log('Image-only mode: skipping USB selection/flash — building image file only.')
             self.storage_check_and_build()
@@ -1513,7 +1564,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def build_userland(self):
-        self.show_step(3)
+        self.show_step(5)
         self.set_busy(True)
         self.flow_stage = 'userland'
         self.prog.set_fraction(0.40)
