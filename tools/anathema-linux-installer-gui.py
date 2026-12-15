@@ -112,6 +112,20 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.failed_stage = None
         self._folder_chosen = False
         self._dlg = None
+        self._busy_flag = False
+        self._log_paused = False
+        self._held_logs = []
+        self.pref_threads_cap = 2
+        self.pref_cache_chunks = 16
+        self.pref_verify = True
+        self.pref_verbose = True
+        self.pref_autoclose = False
+        self.pref_confirm = 'twice'
+        self.pref_bootonly = False
+        self.pref_pkg_url = ''
+        self.pref_src_url = ''
+        self.pref_keep = False
+        self._settings_win = None
         self.efi_path = None
         self.cli_path = None
 
@@ -130,6 +144,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         title_box.append(Gtk.Label(label='Anathema Unofficial Linux Installer'))
         hb.set_title_widget(title_box)
         hb.add_css_class('flat')
+        set_btn = Gtk.Button(icon_name='preferences-system-symbolic')
+        set_btn.set_tooltip_text('Settings')
+        set_btn.connect('clicked', lambda *_: self.open_settings())
+        hb.pack_end(set_btn)
         tv.add_top_bar(hb)
 
         sc = Gtk.ScrolledWindow(vexpand=True)
@@ -258,6 +276,7 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def set_busy(self, busy):
         # While anything runs, the Start button stays greyed out.
+        self._busy_flag = busy
         try:
             self.start.set_sensitive(not busy)
         except Exception:
@@ -769,6 +788,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         write = exe + ['--image', image, '--device', d['path'], '--yes-i-know', d['name']]
         if dry:
             write.append('--dry-run')
+        if not getattr(self, 'pref_verify', True):
+            write.append('--no-verify')
         elif os.geteuid() != 0 and shutil.which('pkexec'):
             write = ['pkexec'] + write
             self.log('Writing USB via pkexec (administrator prompt may appear).')
@@ -902,6 +923,8 @@ class InstallerWindow(Adw.ApplicationWindow):
             def close(_b=None):
                 win.close()
                 self._dlg = None
+                if getattr(self, 'pref_autoclose', False):
+                    self.close()
             done.connect('clicked', close)
             row.append(done)
         else:
@@ -969,7 +992,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         elif (self.cache_dir() / 'SharedSupport.dmg').exists():
             self.ask_permission('Reuse unpacked installer?', f'SharedSupport.dmg is already in the working folder — reuse it (no download)?\n\n{self.cache_dir() / "SharedSupport.dmg"}', self.fetch_pkg, allow_label='Reuse it')
         else:
-            self.ask_permission('Fetch macOS 27 installer?', f'Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n{PKG_URL}', self.fetch_pkg)
+            self.ask_permission('Fetch macOS 27 installer?', f'Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n{getattr(self, "pref_pkg_url", "") or PKG_URL}', self.fetch_pkg)
 
     def fetch_pkg(self):
         self.set_busy(True)
@@ -1027,13 +1050,13 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.log(f'Already downloaded: {dest}')
             self.queue.put(('pkg_done', str(dest)))
             return
-        self.log(f'Downloading {PKG_URL} -> {dest} (this takes a while)…')
+        self.log(f'Downloading {(getattr(self, "pref_pkg_url", "") or PKG_URL)} -> {dest} (this takes a while)…')
         self.prog.set_fraction(0.05)
         self.prog.set_text('Downloading macOS installer…')
         def work():
             import urllib.request
             try:
-                req = urllib.request.Request(PKG_URL, headers={'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36'})
+                req = urllib.request.Request(getattr(self, 'pref_pkg_url', '') or PKG_URL, headers={'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36'})
                 done = 0
                 last = 0
                 with urllib.request.urlopen(req) as r, open(dest, 'wb') as f:
@@ -1095,7 +1118,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.queue.put(('log', 'Downloading loader building files from official summythq/anathema…'))
                     tarball = self.cache_dir() / 'anathema-main.tar.gz'
                     tarball.parent.mkdir(parents=True, exist_ok=True)
-                    url = 'https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz'
+                    url = getattr(self, 'pref_src_url', '') or 'https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz'
                     req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
                     with urllib.request.urlopen(req) as r, open(tarball, 'wb') as f:
                         while True:
@@ -1178,12 +1201,25 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.flow_fail('usb', f'USB {d["path"]} is mounted at {", ".join(d["mounts"])}. Unmount it, then retry.')
             return
         self._confirm_usb = d
-        self.ask_type_confirm('Confirm flash (1 of 2)', d['name'], self._confirm_second)
+        mode = getattr(self, 'pref_confirm', 'twice')
+        if mode == 'click':
+            self.log(f'Flash confirmation: click-only mode for {d["path"]}.')
+            self.storage_check_and_build()
+        elif mode == 'once':
+            self.ask_type_confirm('Confirm flash', d['name'], self.storage_check_and_build)
+        else:
+            self.ask_type_confirm('Confirm flash (1 of 2)', d['name'], self._confirm_second)
 
     def _confirm_second(self):
         self.ask_type_confirm('Confirm flash (2 of 2)', self._confirm_usb['name'], self.storage_check_and_build)
 
     def storage_check_and_build(self):
+        if getattr(self, 'pref_bootonly', False) and not (getattr(self, 'transfer_row', None) is not None and self.transfer_row.get_active()):
+            efi = self.local_efi() or self.downloaded_efi()
+            if efi:
+                self.log('Boot-files only mode: skipping userland build, flashing loader image.')
+                self.flash_with_efi(str(efi), skip_confirm=True, container_override=None)
+                return
         # Transfer mode: flash a file built on a powerful PC instead of building here.
         if getattr(self, 'transfer_row', None) is not None and self.transfer_row.get_active():
             tp = getattr(self, 'transfer_path', None)
@@ -1257,6 +1293,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         write = exe + ['--image', str(path), '--device', d['path'], '--yes-i-know', d['name']]
         if self.dry_row.get_active():
             write.append('--dry-run')
+        if not getattr(self, 'pref_verify', True):
+            write.append('--no-verify')
         elif os.geteuid() != 0 and shutil.which('pkexec'):
             write = ['pkexec'] + write
             self.log('Writing USB via pkexec (administrator prompt may appear).')
@@ -1300,7 +1338,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.queue.put(('log', 'Downloading official Anathema sources into working folder…'))
                     tarball = wd / 'anathema-main.tar.gz'
                     tarball.parent.mkdir(parents=True, exist_ok=True)
-                    req = urllib.request.Request('https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz', headers={'User-Agent': 'Mozilla/5.0'})
+                    req = urllib.request.Request(getattr(self, 'pref_src_url', '') or 'https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz', headers={'User-Agent': 'Mozilla/5.0'})
                     with urllib.request.urlopen(req) as r, open(tarball, 'wb') as f:
                         while True:
                             chunk = r.read(1024 * 1024)
@@ -1382,7 +1420,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             if self.lowmem_row.get_active() and m27src_main.exists():
                 try:
                     ms = m27src_main.read_text()
-                    patched = ms.replace('mpsc::sync_channel::<Result<Vec<u8>>>(threads * 2)', 'mpsc::sync_channel::<Result<Vec<u8>>>(1)').replace('.unwrap_or(4).min(8)', '.unwrap_or(4).min(2)').replace('.unwrap_or(4).min(1)', '.unwrap_or(4).min(2)').replace('BufReader::with_capacity(4 << 20', 'BufReader::with_capacity(256 << 10').replace('let zf: Arc<dyn ReadAt + Send + Sync> = Arc::new(hfs.open_file(&zip_path)?);', 'let zf: Arc<dyn ReadAt + Send + Sync> = Arc::new(hfs.open_file(&zip_path)?);\n    drop(hfs); // free HFS catalog map before extraction (low-memory patch)')
+                    patched = ms.replace('mpsc::sync_channel::<Result<Vec<u8>>>(threads * 2)', 'mpsc::sync_channel::<Result<Vec<u8>>>(1)').replace('.unwrap_or(4).min(8)', f'.unwrap_or(4).min({getattr(self, "pref_threads_cap", 2)})').replace('.unwrap_or(4).min(1)', f'.unwrap_or(4).min({getattr(self, "pref_threads_cap", 2)})').replace('.unwrap_or(4).min(2)', f'.unwrap_or(4).min({getattr(self, "pref_threads_cap", 2)})').replace('BufReader::with_capacity(4 << 20', 'BufReader::with_capacity(256 << 10').replace('let zf: Arc<dyn ReadAt + Send + Sync> = Arc::new(hfs.open_file(&zip_path)?);', 'let zf: Arc<dyn ReadAt + Send + Sync> = Arc::new(hfs.open_file(&zip_path)?);\n    drop(hfs); // free HFS catalog map before extraction (low-memory patch)')
                     if patched != ms:
                         m27src_main.write_text(patched)
                         self.queue.put(('log', 'Extractor set to 2-thread low-memory streaming (low-memory) in working copy.'))
@@ -1392,8 +1430,8 @@ class InstallerWindow(Adw.ApplicationWindow):
             if self.lowmem_row.get_active() and udif_rs.exists():
                 try:
                     us = udif_rs.read_text()
-                    if 'const CACHE_CHUNKS: usize = 64;' in us:
-                        udif_rs.write_text(us.replace('const CACHE_CHUNKS: usize = 64;', 'const CACHE_CHUNKS: usize = 4; // low-memory patch (installer)'))
+                    if re.search(r'const CACHE_CHUNKS: usize = \d+;', us):
+                        udif_rs.write_text(re.sub(r'const CACHE_CHUNKS: usize = \d+;', f"const CACHE_CHUNKS: usize = {getattr(self, 'pref_cache_chunks', 16)}; // installer setting", us))
                         self.queue.put(('log', 'UDIF chunk cache reduced to 4 in working copy (low-memory).'))
                 except Exception as e:
                     self.queue.put(('log', f'Could not patch UDIF cache size: {e}'))
@@ -1403,6 +1441,9 @@ class InstallerWindow(Adw.ApplicationWindow):
         threading.Thread(target=work_fn, daemon=True).start()
 
     def cleanup_both(self, keep_image=None):
+        if getattr(self, 'pref_keep', False):
+            self.log('Keep intermediates is ON — skipping cleanup.')
+            return
         self.set_busy(True)
         self.prog.set_fraction(0.95)
         self.prog.set_text('95.0% — cleaning up…')
@@ -1472,13 +1513,262 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     # ---------- polling ----------
 
+    # ---------- Settings panel ----------
+
+    def open_settings(self):
+        if getattr(self, '_settings_win', None) is not None:
+            self._settings_win.present()
+            return
+        win = Gtk.Window(title='Settings', modal=True, transient_for=self)
+        win.set_default_size(640, 760)
+        sc = Gtk.ScrolledWindow(vexpand=True)
+        clamp = Adw.Clamp(maximum_size=680)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=20, margin_bottom=20, margin_start=18, margin_end=18)
+        clamp.set_child(box)
+        sc.set_child(clamp)
+        win.set_child(sc)
+        sens = []
+
+        def group(title):
+            g = Adw.PreferencesGroup(title=title)
+            box.append(g)
+            return g
+
+        def switch(g, title, subtitle, value, on_change):
+            row = Adw.SwitchRow(title=title, subtitle=subtitle)
+            row.set_active(bool(value))
+            row.connect('notify::active', lambda r, _p: on_change(r.get_active()))
+            g.add(row)
+            sens.append(row)
+            return row
+
+        def dropdown(g, title, options, selected, on_change):
+            row = Adw.ActionRow(title=title)
+            dd = Gtk.DropDown(model=Gtk.StringList.new(options))
+            dd.set_selected(max(0, min(selected, len(options) - 1)))
+            dd.connect('notify::selected', lambda d, _p: on_change(d.get_selected()))
+            dd.set_valign(Gtk.Align.CENTER)
+            row.add_suffix(dd)
+            g.add(row)
+            sens.append(dd)
+            return dd
+
+        def action(g, title, subtitle, label, on_click):
+            row = Adw.ActionRow(title=title, subtitle=subtitle)
+            b = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+            b.connect('clicked', on_click)
+            row.add_suffix(b)
+            row.set_activatable_widget(b)
+            g.add(row)
+            sens.append(b)
+            return b
+
+        # Build
+        g = group('Build')
+        threads_opts = ['1', '2', '8 (all cores)']
+        threads_idx = {1: 0, 2: 1}.get(getattr(self, 'pref_threads_cap', 2), 2)
+        dropdown(g, 'Extractor threads', threads_opts, threads_idx, lambda i: setattr(self, 'pref_threads_cap', [1, 2, 8][i]))
+        cache_opts = ['4', '16', '64']
+        cache_idx = {4: 0, 16: 1, 64: 2}.get(getattr(self, 'pref_cache_chunks', 16), 1)
+        dropdown(g, 'UDIF cache chunks (memory vs speed)', cache_opts, cache_idx, lambda i: setattr(self, 'pref_cache_chunks', [4, 16, 64][i]))
+
+        # USB & Flash
+        g = group('USB & Flash')
+        switch(g, 'Verify after write', 'Head/tail compare after flashing (recommended).', getattr(self, 'pref_verify', True), lambda v: setattr(self, 'pref_verify', v))
+        action(g, 'Eject selected drive', 'Ejects the selected USB drive.', 'Eject', lambda *_: self.eject_selected())
+        self._set_usb_info = Adw.ActionRow(title='Selected drive details', subtitle='—')
+        g.add(self._set_usb_info)
+        sens.append(self._set_usb_info)
+
+        # Files & Storage
+        g = group('Files & Storage')
+        action(g, 'Open working folder', str(self.cache_dir()), 'Open', lambda *_: subprocess.Popen(['xdg-open', str(self.cache_dir())]))
+        action(g, 'Clean cache now', 'Deletes everything in the working folder except SharedSupport.dmg.', 'Clean…', lambda *_: self.confirm_clean_cache())
+        self._set_storage_label = Adw.ActionRow(title='Free space', subtitle='—')
+        g.add(self._set_storage_label)
+        sens.append(self._set_storage_label)
+
+        # Log & UI
+        g = group('Log & UI')
+        self._pause_btn = action(g, 'Pause log scrolling', 'Freeze the log view while work continues (progress still updates).', 'Pause', lambda *_: self.toggle_log_pause())
+        action(g, 'Copy log', 'Copy the whole log to the clipboard.', 'Copy', lambda *_: self.copy_log())
+        action(g, 'Save log to file…', 'Save the log to a text file.', 'Save…', lambda *_: self.save_log())
+        switch(g, 'Verbose logs', 'Show every build command line. Off hides cargo/build noise.', getattr(self, 'pref_verbose', True), lambda v: setattr(self, 'pref_verbose', v))
+        switch(g, 'Auto-close on success', 'Close the app after the Done popup is dismissed.', getattr(self, 'pref_autoclose', False), lambda v: setattr(self, 'pref_autoclose', v))
+        conf_opts = ['Type twice', 'Type once', 'Click only']
+        conf_idx = {'twice': 0, 'once': 1, 'click': 2}.get(getattr(self, 'pref_confirm', 'twice'), 0)
+        dropdown(g, 'Flash confirmation strictness', conf_opts, conf_idx, lambda i: setattr(self, 'pref_confirm', ['twice', 'once', 'click'][i]))
+
+        # Advanced
+        g = group('Advanced')
+        switch(g, 'Boot-files only (skip userland build)', 'Flashes the loader+kernel image only, no macOS userland build.', getattr(self, 'pref_bootonly', False), lambda v: setattr(self, 'pref_bootonly', v))
+        erow = Adw.EntryRow(title='Custom pkg URL (blank = default)')
+        erow.set_text(getattr(self, 'pref_pkg_url', '') or '')
+        erow.connect('notify::text', lambda r, _p: setattr(self, 'pref_pkg_url', r.get_text().strip()))
+        g.add(erow)
+        sens.append(erow)
+        erow2 = Adw.EntryRow(title='Custom Anathema source tarball URL (blank = official)')
+        erow2.set_text(getattr(self, 'pref_src_url', '') or '')
+        erow2.connect('notify::text', lambda r, _p: setattr(self, 'pref_src_url', r.get_text().strip()))
+        g.add(erow2)
+        sens.append(erow2)
+        switch(g, 'Keep intermediates after build', 'Skips GUI cleanup of root27/payload/step-30 inputs (uses more disk).', getattr(self, 'pref_keep', False), lambda v: setattr(self, 'pref_keep', v))
+
+        close_btn = Gtk.Button(label='Close')
+        close_btn.add_css_class('suggested-action')
+        close_btn.set_halign(Gtk.Align.CENTER)
+        close_btn.connect('clicked', lambda *_: win.close())
+        box.append(close_btn)
+        if getattr(self, '_busy_flag', False):
+            for w in sens:
+                w.set_sensitive(False)
+        win.connect('destroy', lambda *_: setattr(self, '_settings_win', None))
+        self._settings_win = win
+        self.update_settings_info()
+        win.present()
+
+    def update_settings_info(self):
+        if getattr(self, '_set_usb_info', None) is not None:
+            d = self.selected_usb()
+            if d:
+                parts = [d['path'], human(d['size']), d['model'] or '']
+                serial = ''
+                try:
+                    sp = Path(f"/sys/block/{d['name']}/device/serial")
+                    serial = sp.read_text().strip() if sp.exists() else ''
+                except Exception:
+                    serial = ''
+                if serial:
+                    parts.append(f"serial {serial}")
+                self._set_usb_info.set_subtitle(' · '.join(p for p in parts if p))
+            else:
+                self._set_usb_info.set_subtitle('No drive selected')
+        if getattr(self, '_set_storage_label', None) is not None:
+            try:
+                free = disk_free(self.cache_dir())
+                usb = self.selected_usb()
+                txt = f'Working folder: {human(free)} free'
+                if usb:
+                    txt += f' · USB {usb["path"]}: {human(usb["size"])}'
+                self._set_storage_label.set_subtitle(txt)
+            except Exception as e:
+                self._set_storage_label.set_subtitle(f'Cannot read free space: {e}')
+
+    def eject_selected(self):
+        d = self.selected_usb()
+        if not d:
+            self.toastm('Select a USB drive first.')
+            return
+        def work():
+            if shutil.which('udisksctl'):
+                cmd = ['udisksctl', 'eject', '-b', d['path']]
+            elif shutil.which('pkexec'):
+                cmd = ['pkexec', 'eject', d['path']]
+            else:
+                cmd = ['eject', d['path']]
+            rc = self._stream_queue(cmd)
+            self.queue.put(('ejected', rc, d['name']))
+        threading.Thread(target=work, daemon=True).start()
+
+    def confirm_clean_cache(self):
+        win, box = self._dialog_window('Clean cache?')
+        lab = Gtk.Label(label='Delete everything in ~/linux-anathema except SharedSupport.dmg?\nThis also removes downloaded artifacts and pipeline leftovers.', wrap=True, justify=Gtk.Justification.CENTER)
+        box.append(lab)
+        row = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
+        cancel = Gtk.Button(label='Cancel')
+        clean = Gtk.Button(label='Clean cache')
+        clean.add_css_class('destructive-action')
+        def do_clean(_b=None):
+            win.close()
+            self._dlg = None
+            self.clean_cache_now()
+        def do_cancel(_b=None):
+            win.close()
+            self._dlg = None
+        clean.connect('clicked', do_clean)
+        cancel.connect('clicked', do_cancel)
+        row.append(clean)
+        row.append(cancel)
+        box.append(row)
+        self._dlg = win
+        win.present()
+
+    def clean_cache_now(self):
+        def work():
+            wd = self.cache_dir()
+            freed = 0
+            count = 0
+            for f in list(wd.iterdir()):
+                if f.name == 'SharedSupport.dmg':
+                    continue
+                try:
+                    if f.is_dir():
+                        freed += sum(x.stat().st_size for x in f.rglob('*') if x.is_file())
+                        shutil.rmtree(f, ignore_errors=True)
+                    else:
+                        freed += f.stat().st_size
+                        f.unlink()
+                    count += 1
+                except Exception:
+                    pass
+            self.queue.put(('cache_cleaned', freed, count))
+        threading.Thread(target=work, daemon=True).start()
+
+    def toggle_log_pause(self):
+        self._log_paused = not getattr(self, '_log_paused', False)
+        if hasattr(self, '_pause_btn'):
+            self._pause_btn.set_label('Resume' if self._log_paused else 'Pause')
+        if not self._log_paused:
+            held = getattr(self, '_held_logs', [])
+            self._held_logs = []
+            for mline in held:
+                self.log(mline)
+            self.toastm('Log resumed.')
+
+    def copy_log(self):
+        try:
+            txt = self.logbuf.get_text(self.logbuf.get_start_iter(), self.logbuf.get_end_iter(), False)
+            self.get_clipboard().set_text(txt)
+            self.toastm('Log copied to clipboard.')
+        except Exception as e:
+            self.toastm(f'Copy failed: {e}')
+
+    def save_log(self):
+        dlg = Gtk.FileDialog()
+        dlg.set_title('Save log')
+        dlg.set_initial_name('anathema-installer.log')
+        def done(d, res):
+            try:
+                f = d.save_finish(res)
+                p = f.get_path() if f else None
+            except Exception:
+                p = None
+            if p:
+                try:
+                    txt = self.logbuf.get_text(self.logbuf.get_start_iter(), self.logbuf.get_end_iter(), False)
+                    Path(p).write_text(txt)
+                    self.toastm(f'Log saved: {p}')
+                except Exception as e:
+                    self.toastm(f'Save failed: {e}')
+        dlg.save(self, None, done)
+
     def poll(self):
         try:
             while True:
                 item = self.queue.get_nowait()
                 if item[0] == 'log':
                     msg = item[1]
-                    self.log(msg)
+                    if getattr(self, '_log_paused', False):
+                        self._held_logs.append(msg)
+                        continue
+                    if not getattr(self, 'pref_verbose', True):
+                        st = msg.lstrip()
+                        if st.startswith(('Compiling ', 'Updating ', 'Locking ', 'Finished ', 'Downloaded ', 'Blocking waiting for file lock')) or 'Updating crates.io index' in msg:
+                            pass  # hide build noise; progress still updates below
+                        else:
+                            self.log(msg)
+                    else:
+                        self.log(msg)
                     stage = getattr(self, 'flow_stage', None)
                     caps = {'pkg': 0.30, 'extract': 0.35, 'loader': 0.40, 'userland': 0.85, 'flash': 0.95, 'cleanup': 0.98, 'qemu': 0.99}
                     m = re.search(r'(\d+(?:\.\d+)?)%', msg)
@@ -1594,6 +1884,14 @@ class InstallerWindow(Adw.ApplicationWindow):
                     frac = raw * 0.30 if stage0 == 'pkg' else raw
                     self.prog.set_fraction(max(0.0, min(1.0, frac)))
                     self.prog.set_text(f'{frac * 100:.1f}%')
+                elif item[0] == 'ejected':
+                    self.refresh_disks()
+                    self.toastm(f'Drive {item[2]} ejected.' if item[1] == 0 else f'Eject failed (exit {item[1]}). See log.')
+                elif item[0] == 'cache_cleaned':
+                    self.toastm(f'Cache cleaned: {item[2]} item(s), ~{human(item[1])} freed (SharedSupport.dmg kept).')
+                    self.log(f'Cache cleaned: {item[2]} item(s), ~{human(item[1])} freed.')
+                    if getattr(self, '_settings_win', None) is not None:
+                        self.update_settings_info()
                 elif item[0] == 'toast':
                     self.toastm(item[1])
                 elif item[0] == 'done':

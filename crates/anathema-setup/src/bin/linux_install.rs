@@ -37,6 +37,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.iter().any(|a| a == "-h" || a == "--help") { print_help(); return Ok(()); }
     let dry_run = take_flag(&mut args, "--dry-run");
+    let no_verify = take_flag(&mut args, "--no-verify");
     let setup_boot = take_flag(&mut args, "--setup-boot");
     let yes_name = take_value(&mut args, "--yes-i-know");
     let image = take_value(&mut args, "--image").map(PathBuf::from);
@@ -122,7 +123,7 @@ fn run() -> Result<(), String> {
     let expected = disk.name.clone();
     let confirm = yes_name.ok_or("refusing to write without --yes-i-know <disk-name> (e.g. --yes-i-know sdb)".to_string())?;
     if confirm != expected { return Err(format!("confirmation '{}' did not match '{}'; nothing written", confirm, expected)); }
-    write_image(&img_path, &disk)?;
+    write_image(&img_path, &disk, !no_verify)?;
     println!("write complete: {}", disk.path);
     Ok(())
 }
@@ -139,6 +140,7 @@ fn print_help() {
     println!("  --efi PATH           anathema-xboot.efi (auto-detected if built in repo)");
     println!("  --apfs PATH          Raw macOS 27.3 APFS root image to include in GPT image");
     println!("  --mode esp|gpt|auto  Output image type (auto: gpt when --apfs given)");
+    println!("  --no-verify          Skip head/tail verify after writing (not recommended)");
     println!("\nSafety: refuses non-removable/non-usb disks, mounted/system targets, image size mismatch.");
     println!("Requires explicit --yes-i-know <sdX> and root to write. Use --dry-run first.");
 }
@@ -208,11 +210,12 @@ fn validate_target(disk: &Disk, image_bytes: u64) -> Result<(), String> {
     if image_bytes < 128*1024*1024 { return Err("image is smaller than 128 MiB; refusing".into()); }
     Ok(())
 }
-fn write_image(image: &Path, disk: &Disk) -> Result<(), String> {
+fn write_image(image: &Path, disk: &Disk, verify: bool) -> Result<(), String> {
     let status = Command::new("dd").arg(format!("if={}", image.display())).arg(format!("of={}", disk.path)).args(["bs=4M","conv=fsync","oflag=direct","status=progress"]).status().map_err(|e| format!("failed to run dd: {e}"))?;
     if !status.success() { return Err(format!("dd failed: {status}")); }
     let _ = Command::new("sync").status();
     let _ = Command::new("blockdev").args(["--rereadpt", &disk.path]).status();
+    if !verify { println!("verify skipped (--no-verify)"); return Ok(()); }
     let mut img = fs::File::open(image).map_err(|e| e.to_string())?;
     let img_len = img.metadata().map_err(|e| e.to_string())?.len();
     let chunk = (64 * 1024 * 1024u64).min(img_len) as usize;
