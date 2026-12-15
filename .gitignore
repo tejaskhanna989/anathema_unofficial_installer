@@ -24,3 +24,10 @@ __pycache__/
 # AppImage build artifacts
 out/
 packaging/AppDir/
+
+# Electron build artifacts
+node_modules/
+electron-app/dist/
+node_modules/
+electron-app/node_modules/
+electron-app/dist/

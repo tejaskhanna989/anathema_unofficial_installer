@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Anathema Unofficial Linux Installer</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<img id="bg" alt="">
+<div id="card">
+  <div id="topbar">
+    <div id="traffic">
+      <button id="tlClose" class="tl tl-close" title="Close"></button>
+      <button id="tlMin" class="tl tl-min" title="Minimize"></button>
+      <button id="tlMax" class="tl tl-max" title="Maximize / unmaximize"></button>
+    </div>
+    <button id="backBtn" class="circle-btn" title="Back">&#8249;</button>
+    <div class="spacer"></div>
+    <button id="gearBtn" class="icon-btn" title="Settings">&#9881;</button>
+    <button id="skipBtn" class="skip-link">Skip &#8250;</button>
+  </div>
+
+  <div id="banner" class="hidden">&#9888;&#65038; USB write protection is CLICK-ONLY — anyone with access to this PC can flash a USB. Switch back to Type twice in Settings.</div>
+
+  <main id="stack">
+    <section class="page" data-page="0">
+      <img class="hero-logo" src="../assets/logo.png" alt="">
+      <h1>Anathema Unofficial Linux Installer</h1>
+      <p class="subtitle">Downloads, builds locally, then flashes your USB.</p>
+      <p class="dim" style="text-align:center">Target: macOS 27.3 beta 3 (26C5056a) · early research project, mostly tested in QEMU.</p>
+    </section>
+
+    <section class="page" data-page="1">
+      <div class="step-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="72" height="72"><path d="M14 26a6 6 0 0 1 6-6h18l8 9h30a6 6 0 0 1 6 6v38a6 6 0 0 1-6 6H20a6 6 0 0 1-6-6z" fill="none" stroke="#0a84ff" stroke-width="5" stroke-linejoin="round"/></svg></div>
+      <h2>Choose Your Installer Source</h2>
+      <p class="body">Select a macOS installer file below, or let the app download it for you.</p>
+      <div class="group">
+        <div class="row"><div><div class="row-title">Working folder (always)</div><div class="row-sub" id="workdirLabel">~/linux-anathema</div></div></div>
+        <div class="row"><div><div class="row-title">macOS installer file (.pkg / SharedSupport.dmg)</div><div class="row-sub" id="pkgLabel">Not selected — the app will download it when you allow.</div></div><button id="selectPkgBtn" class="pill-btn">Select .pkg / .dmg…</button></div>
+      </div>
+    </section>
+
+    <section class="page" data-page="2">
+      <div class="step-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="72" height="72"><g stroke="#0a84ff" stroke-width="5" stroke-linecap="round"><line x1="16" y1="30" x2="80" y2="30"/><line x1="16" y1="48" x2="80" y2="48"/><line x1="16" y1="66" x2="80" y2="66"/></g><g fill="#0a84ff"><circle cx="34" cy="30" r="7"/><circle cx="60" cy="48" r="7"/><circle cx="44" cy="66" r="7"/></g></svg></div>
+      <h2>Options</h2>
+      <p class="body">How the build and flash should behave on this PC.</p>
+      <div class="group">
+        <label class="row switch-row"><div><div class="row-title">Use a file built on a powerful PC</div><div class="row-sub">Select a finished installer image (.img) or APFS container (.container.img) transferred here — the app flashes it without building the userland.</div></div><input type="checkbox" id="transferSw"></label>
+        <label class="row switch-row"><div><div class="row-title">Low-memory extractor (recommended)</div><div class="row-sub">Caps extractor threads/cache so it does not OOM on 8 GB machines.</div></div><input type="checkbox" id="lowmemSw" checked></label>
+        <label class="row switch-row"><div><div class="row-title">Auto-install missing build tools</div><div class="row-sub">Installs missing tools with your package manager when needed. Turn off to fail immediately instead.</div></div><input type="checkbox" id="autoinstallSw" checked></label>
+        <label class="row switch-row"><div><div class="row-title">Skip pipeline KVM/OVMF preflight</div><div class="row-sub">This flow stops at the container; the QEMU check is separate and optional.</div></div><input type="checkbox" id="preflightSw" checked></label>
+      </div>
+    </section>
+
+    <section class="page" data-page="3">
+      <div class="step-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 110" width="120" height="82"><rect x="55" y="8" width="50" height="18" rx="4" fill="none" stroke="#0a84ff" stroke-width="5"/><rect x="38" y="26" width="84" height="66" rx="14" fill="none" stroke="#0a84ff" stroke-width="5"/><circle cx="80" cy="59" r="13" fill="none" stroke="#0a84ff" stroke-width="5"/><path d="M80 50v18M71 59h18" stroke="#0a84ff" stroke-width="5" stroke-linecap="round"/></svg></div>
+      <h2>Choose USB Drive</h2>
+      <div id="diskList" class="group"></div>
+      <div id="selectedLabel" class="dim">No drive selected</div>
+      <div class="btn-row">
+        <button id="refreshBtn" class="pill-btn">Refresh drives</button>
+        <button id="unmountBtn" class="pill-btn">Unmount drive</button>
+      </div>
+      <label class="row switch-row" style="margin-top:10px"><div><div class="row-title">Make image only — don’t flash</div><div class="row-sub">Builds ~/linux-anathema/anathema-usb-flash-ready.img and stops. Transfer that file to the other PC to flash there.</div></div><input type="checkbox" id="imageOnlySw"></label>
+    </section>
+
+    <section class="page" data-page="4">
+      <div class="step-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="72" height="72"><path d="M54 8 22 52h20l-6 36 36-48H50z" fill="none" stroke="#0a84ff" stroke-width="5" stroke-linejoin="round"/></svg></div>
+      <h2>Flash Options</h2>
+      <div class="group">
+        <label class="row switch-row"><div><div class="row-title">Dry run (recommended first time)</div><div class="row-sub">Builds everything but does not erase the USB. Turn off only when ready to write for real.</div></div><input type="checkbox" id="drySw" checked></label>
+        <label class="row switch-row"><div><div class="row-title">Sanity-check in QEMU (optional)</div><div class="row-sub">~25s VM boot attempt. Skippable. A pass only means it starts in QEMU — not proof it boots on a real PC.</div></div><input type="checkbox" id="qemuSw" checked></label>
+        <div class="row"><div class="row-title">For a real write, type USB disk name (example: sdb)</div></div>
+        <div class="row"><input id="confirmInput" class="text-input" placeholder="sdb"></div>
+      </div>
+    </section>
+
+    <section class="page" data-page="5">
+      <div class="step-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="72" height="72"><g fill="none" stroke="#0a84ff" stroke-width="5" stroke-linecap="round"><circle cx="48" cy="48" r="14"/><path d="M48 10v12M48 74v12M10 48h12M74 48h12M21 21l9 9M66 66l9 9M75 21l-9 9M30 66l-9 9"/></g></svg></div>
+      <h2>Setting Up…</h2>
+      <div id="progressTrack"><div id="progressBar"></div></div>
+      <div id="progressText">Ready</div>
+      <p class="dim" style="text-align:center">Apple KDK is downloaded locally during the build. CI is not used.</p>
+      <div class="group"><div class="group-title">Log</div><pre id="logView" class="log-dark"></pre></div>
+    </section>
+  </main>
+
+  <div id="footer"><button id="nextBtn" class="continue-btn">Continue</button></div>
+</div>
+
+<div id="settings" class="overlay hidden">
+  <div class="settings-card">
+    <h2>Settings</h2>
+    <div class="group"><div class="group-title">Build</div>
+      <div class="row"><div class="row-title">Extractor threads</div><select id="threadsSel"><option value="1">1</option><option value="2" selected>2</option><option value="8">8 (all cores)</option></select></div>
+      <div class="row"><div class="row-title">UDIF cache chunks (memory vs speed)</div><select id="cacheSel"><option value="4">4</option><option value="16" selected>16</option><option value="64">64</option></select></div>
+    </div>
+    <div class="group"><div class="group-title">USB &amp; Flash</div>
+      <label class="row switch-row"><div><div class="row-title">Verify after write</div><div class="row-sub">Head/tail compare after flashing (recommended).</div></div><input type="checkbox" id="verifySw" checked></label>
+      <div class="row"><div><div class="row-title">Eject selected drive</div><div class="row-sub">Ejects the selected USB drive.</div></div><button id="ejectBtn" class="pill-btn">Eject</button></div>
+      <div class="row"><div><div class="row-title">Selected drive details</div><div class="row-sub" id="usbInfoLabel">—</div></div></div>
+    </div>
+    <div class="group"><div class="group-title">Files &amp; Storage</div>
+      <div class="row"><div><div class="row-title">Open working folder</div><div class="row-sub" id="folderLabel">~/linux-anathema</div></div><button id="openFolderBtn" class="pill-btn">Open</button></div>
+      <div class="row"><div><div class="row-title">Clean cache now</div><div class="row-sub">Deletes everything in the working folder except SharedSupport.dmg.</div></div><button id="cleanCacheBtn" class="pill-btn">Clean…</button></div>
+      <div class="row"><div><div class="row-title">Free space</div><div class="row-sub" id="storageLabel">—</div></div></div>
+    </div>
+    <div class="group"><div class="group-title">Log &amp; UI</div>
+      <div class="row"><div><div class="row-title">Pause log scrolling</div><div class="row-sub">Freeze the log view while work continues (progress still updates).</div></div><button id="logPauseBtn" class="pill-btn">Pause</button></div>
+      <div class="row"><div><div class="row-title">Copy log</div><div class="row-sub">Copy the whole log to the clipboard.</div></div><button id="copyLogBtn" class="pill-btn">Copy</button></div>
+      <div class="row"><div><div class="row-title">Save log to file…</div><div class="row-sub">Save the log to a text file.</div></div><button id="saveLogBtn" class="pill-btn">Save…</button></div>
+      <label class="row switch-row"><div><div class="row-title">Verbose logs</div><div class="row-sub">Show every build command line. Off hides cargo/build noise.</div></div><input type="checkbox" id="verboseSw" checked></label>
+      <label class="row switch-row"><div><div class="row-title">Auto-close on success</div><div class="row-sub">Close the app after the Done popup is dismissed.</div></div><input type="checkbox" id="autocloseSw"></label>
+      <div class="row"><div class="row-title">Flash confirmation strictness</div><select id="confirmSel"><option value="twice" selected>Type twice</option><option value="once">Type once</option><option value="click">Click only</option></select></div>
+    </div>
+    <div class="group"><div class="group-title">Advanced</div>
+      <label class="row switch-row"><div><div class="row-title">Boot-files only (skip userland build)</div><div class="row-sub">Flashes the loader+kernel image only, no macOS userland build.</div></div><input type="checkbox" id="bootonlySw"></label>
+      <div class="row"><div class="row-title">Custom pkg URL (blank = default)</div></div>
+      <div class="row"><input id="pkgUrlInput" class="text-input" placeholder="https://swcdn.apple.com/.../InstallAssistant.pkg"></div>
+      <div class="row"><div class="row-title">Custom Anathema source tarball URL (blank = official)</div></div>
+      <div class="row"><input id="srcUrlInput" class="text-input" placeholder="https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz"></div>
+      <label class="row switch-row"><div><div class="row-title">Keep intermediates after build</div><div class="row-sub">Skips GUI cleanup of root27/payload/step-30 inputs (uses more disk).</div></div><input type="checkbox" id="keepSw"></label>
+    </div>
+    <div class="center-row"><button id="settingsClose" class="continue-btn">Close</button></div>
+  </div>
+</div>
+
+<div id="modal" class="overlay hidden">
+  <div class="modal-card">
+    <h3 id="modalTitle">Confirm</h3>
+    <p id="modalText" class="body"></p>
+    <input id="modalInput" class="text-input hidden" placeholder="">
+    <div class="center-row">
+      <button id="modalCancel" class="pill-btn">Cancel</button>
+      <button id="modalOk" class="pill-btn primary">OK</button>
+    </div>
+  </div>
+</div>
+
+<script src="renderer.js"></script>
+</body>
+</html>

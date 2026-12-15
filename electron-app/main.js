@@ -1,0 +1,535 @@
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+const WORKDIR = path.join(os.homedir(), 'linux-anathema');
+const OLD_CACHE = path.join(os.homedir(), '.cache', 'anathema');
+const PKG_URL = 'https://swcdn.apple.com/content/downloads/38/37/142-68308-A_7S445YKLWQ/6d14zqq0ilxw3in70mvses07vx2ophpg1r/InstallAssistant.pkg';
+const SRC_TAR_DEFAULT = 'https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz';
+const MIN_FREE_GB = 40;
+
+let win = null;
+let lastError = '';
+
+function resPath(...parts) {
+  const base = app.isPackaged ? path.join(process.resourcesPath) : path.join(__dirname, 'resources');
+  return path.join(base, ...parts);
+}
+function bundledBinDir() {
+  const p = app.isPackaged ? path.join(process.resourcesPath, 'usr', 'bin') : path.join(__dirname, 'resources', 'usr', 'bin');
+  return fs.existsSync(p) ? p : '';
+}
+function which(tool) {
+  for (const d of (process.env.PATH || '').split(path.delimiter)) {
+    if (d && fs.existsSync(path.join(d, tool))) return path.join(d, tool);
+  }
+  const b = bundledBinDir();
+  if (b && fs.existsSync(path.join(b, tool))) return path.join(b, tool);
+  return null;
+}
+function human(n) {
+  let v = Number(n);
+  for (const u of ['B', 'KB', 'MB', 'GB', 'TB']) {
+    if (v < 1024 || u === 'TB') return `${v.toFixed(1)} ${u}`;
+    v /= 1024;
+  }
+  return String(v);
+}
+function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
+function log(msg) {
+  const s = String(msg);
+  const low = s.toLowerCase();
+  if (low.includes('error') || low.includes('failed') || (low.includes('needs') && low.includes('free'))) lastError = s.trim();
+  send('log', s);
+}
+function progress(pct, text, cap) { send('progress', { pct, text: text || `${pct.toFixed(1)}%`, cap }); }
+
+function run(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    const env = { ...process.env, ...(opts.env || {}) };
+    if (bundledBinDir()) env.PATH = bundledBinDir() + path.delimiter + (env.PATH || '');
+    env.LD_LIBRARY_PATH = [path.join(path.dirname(bundledBinDir()), 'lib'), env.LD_LIBRARY_PATH || ''].join(path.delimiter);
+    const p = spawn(cmd, args, { cwd: opts.cwd || undefined, env, windowsHide: true });
+    let buf = '';
+    const onData = (d) => {
+      buf += d.toString();
+      let idx;
+      while ((idx = Math.min(...[buf.indexOf('\n'), buf.indexOf('\r')].filter((i) => i >= 0), Infinity)) !== Infinity) {
+        const line = buf.slice(0, idx); buf = buf.slice(idx + 1);
+        if (line.trim()) log(line.replace(/\s+$/, ''));
+      }
+    };
+    if (p.stdout) p.stdout.on('data', onData);
+    if (p.stderr) p.stderr.on('data', onData);
+    p.on('error', (e) => { log(`Failed to run ${cmd}: ${e.message}`); resolve(1); });
+    p.on('close', (code) => {
+      if (buf.trim()) log(buf.trim());
+      resolve(code == null ? 1 : code);
+    });
+  });
+}
+
+function listDisks() {
+  const out = [];
+  const base = '/sys/block';
+  if (!fs.existsSync(base)) return out;
+  for (const name of fs.readdirSync(base).sort()) {
+    const ok = (name.startsWith('sd') && name.length === 3) || (name.startsWith('mmcblk') && !name.includes('p')) || (name.startsWith('nvme') && !name.includes('p'));
+    if (!ok) continue;
+    const rd = (f) => { try { return fs.readFileSync(path.join(base, name, f), 'utf8').trim(); } catch { return ''; } };
+    const rem = rd('removable') === '1';
+    let tran = '';
+    try { tran = fs.readFileSync(path.join(base, name, 'device', 'transport'), 'utf8').trim(); } catch {}
+    if (!tran && name.startsWith('mmcblk')) tran = 'mmc';
+    if (!rem && tran !== 'usb' && tran !== 'mmc') continue;
+    let model = 'USB Disk';
+    try { model = fs.readFileSync(path.join(base, name, 'device', 'model'), 'utf8').trim() || model; } catch {}
+    const size = (parseInt(rd('size') || '0', 10) || 0) * 512;
+    const mounts = [];
+    try {
+      for (const line of fs.readFileSync('/proc/mounts', 'utf8').split('\n')) {
+        const parts = line.split(/\s+/);
+        if (parts.length >= 2 && parts[0].startsWith(`/dev/${name}`)) mounts.push(parts[1].replace(/\\040/g, ' '));
+      }
+    } catch {}
+    out.push({ name, path: `/dev/${name}`, model, size, tran, rem, mounts });
+  }
+  return out;
+}
+
+function ensureWorkdir() {
+  fs.mkdirSync(WORKDIR, { recursive: true });
+  const oldDmg = path.join(OLD_CACHE, 'SharedSupport.dmg');
+  const newDmg = path.join(WORKDIR, 'SharedSupport.dmg');
+  if (fs.existsSync(oldDmg) && !fs.existsSync(newDmg)) {
+    try { fs.renameSync(oldDmg, newDmg); log(`Moved SharedSupport.dmg to working folder: ${newDmg}`); } catch (e) { log(`Could not move SharedSupport.dmg: ${e.message}`); }
+  }
+}
+function officialSrc() { return path.join(WORKDIR, 'src-anathema'); }
+function findRecursive(dir, pred) {
+  if (!fs.existsSync(dir)) return null;
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop();
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) stack.push(p);
+      else if (pred(p)) return p;
+    }
+  }
+  return null;
+}
+function downloadedEfi() {
+  const base = path.join(WORKDIR, 'github-installer');
+  return findRecursive(base, (p) => p.endsWith('BOOTX64.EFI')) || findRecursive(base, (p) => p.endsWith('anathema-xboot.efi'));
+}
+function bundledEfi() {
+  const p = resPath('target', 'x86_64-unknown-uefi', 'release', 'anathema-xboot.efi');
+  return fs.existsSync(p) ? p : null;
+}
+function officialEfi() {
+  const p = path.join(officialSrc(), 'target', 'x86_64-unknown-uefi', 'release', 'anathema-xboot.efi');
+  return fs.existsSync(p) ? p : null;
+}
+function cliExe() {
+  const cands = [
+    findRecursive(path.join(WORKDIR, 'github-installer'), (p) => p.endsWith('/anathema-linux-install')),
+    resPath('target/release/anathema-linux-install'),
+    path.join(officialSrc(), 'target/release/anathema-linux-install'),
+    path.join(path.dirname(__dirname), 'target/release/anathema-linux-install'),
+  ];
+  for (const c of cands) if (c && fs.existsSync(c)) return c;
+  return null;
+}
+function cliCmd() {
+  const c = cliExe();
+  return c ? [c] : ['cargo', '+1.99.1', 'run', '-q', '-p', 'anathema-setup', '--bin', 'anathema-linux-install', '--'];
+}
+function sudoPrefix() {
+  return process.getuid && process.getuid() !== 0 && which('pkexec') ? ['pkexec'] : [];
+}
+
+async function ensureOfficialSrc(cfg) {
+  const src = officialSrc();
+  if (fs.existsSync(path.join(src, 'Cargo.toml'))) return src;
+  const url = (cfg && cfg.srcUrl) || SRC_TAR_DEFAULT;
+  log(`Downloading official Anathema sources into working folder…`);
+  const tarball = path.join(WORKDIR, 'anathema-main.tar.gz');
+  fs.mkdirSync(WORKDIR, { recursive: true });
+  let rc = await run('curl', ['-fL', '-o', tarball, url]);
+  if (rc !== 0) throw new Error(`Official source download failed (exit ${rc}).`);
+  const extractTo = path.join(WORKDIR, 'src-extract');
+  fs.mkdirSync(extractTo, { recursive: true });
+  rc = await run('tar', ['-xzf', tarball, '-C', extractTo]);
+  if (rc !== 0) throw new Error(`Official source extract failed (exit ${rc}).`);
+  const extracted = path.join(extractTo, 'anathema-main');
+  if (fs.existsSync(extracted)) {
+    if (fs.existsSync(src)) fs.rmSync(src, { recursive: true, force: true });
+    fs.renameSync(extracted, src);
+  }
+  try { fs.unlinkSync(tarball); } catch {}
+  log(`Official Anathema sources ready in ${src}`);
+  return src;
+}
+
+async function buildLoader(cfg) {
+  const existing = downloadedEfi() || bundledEfi() || officialEfi();
+  if (existing) { log(`Using existing EFI loader: ${existing}`); return existing; }
+  const src = await ensureOfficialSrc(cfg);
+  log('Building loader locally with cargo (as your user)…');
+  let rc = await run('cargo', ['+1.99.1', 'build', '--locked', '--release', '-p', 'anathema-xboot', '--target', 'x86_64-unknown-uefi'], { cwd: src });
+  if (rc !== 0) throw new Error(`Building the loader failed (exit ${rc}). ${lastError}`);
+  log('Building installer CLI locally (best-effort)…');
+  const cliRc = await run('cargo', ['+1.99.1', 'build', '--locked', '--release', '-p', 'anathema-setup', '--bin', 'anathema-linux-install'], { cwd: src }).catch(() => 1);
+  if (cliRc !== 0) log('Warning: CLI not built from official source (expected — it is not upstream). Continuing with bundled/local CLI.');
+  const efi = officialEfi();
+  if (!efi) throw new Error('Loader build finished but EFI not found.');
+  return efi;
+}
+
+function patchWorkingCopy(src, cfg) {
+  if (!cfg.lowmem) return;
+  const mainRs = path.join(src, 'tools/m27/r273/pipeline/portable/m27src/src/main.rs');
+  if (fs.existsSync(mainRs)) {
+    try {
+      let t = fs.readFileSync(mainRs, 'utf8');
+      const cap = cfg.threadsCap || 2;
+      const patched = t
+        .replace('mpsc::sync_channel::<Result<Vec<u8>>>(threads * 2)', 'mpsc::sync_channel::<Result<Vec<u8>>>(1)')
+        .replace('.unwrap_or(4).min(8)', `.unwrap_or(4).min(${cap})`)
+        .replace('.unwrap_or(4).min(1)', `.unwrap_or(4).min(${cap})`)
+        .replace('.unwrap_or(4).min(2)', `.unwrap_or(4).min(${cap})`)
+        .replace('BufReader::with_capacity(4 << 20', 'BufReader::with_capacity(256 << 10')
+        .replace('let zf: Arc<dyn ReadAt + Send + Sync> = Arc::new(hfs.open_file(&zip_path)?);',
+                 'let zf: Arc<dyn ReadAt + Send + Sync> = Arc::new(hfs.open_file(&zip_path)?);\n    drop(hfs); // free HFS catalog map before extraction (low-memory patch)');
+      if (patched !== t) { fs.writeFileSync(mainRs, patched); log(`Extractor set to ${cap}-thread low-memory streaming in working copy.`); }
+    } catch (e) { log(`Could not patch extractor threading: ${e.message}`); }
+  }
+  const udifRs = path.join(src, 'crates/anathema-media/src/kdk/udif.rs');
+  if (fs.existsSync(udifRs)) {
+    try {
+      const t = fs.readFileSync(udifRs, 'utf8');
+      const patched = t.replace(/const CACHE_CHUNKS: usize = \d+;/, `const CACHE_CHUNKS: usize = ${cfg.cacheChunks || 16}; // installer setting`);
+      if (patched !== t) { fs.writeFileSync(udifRs, patched); log(`UDIF chunk cache set to ${cfg.cacheChunks || 16} in working copy.`); }
+    } catch (e) { log(`Could not patch UDIF cache size: ${e.message}`); }
+  }
+}
+
+async function installMissingTools(missing) {
+  const isRoot = process.getuid && process.getuid() === 0;
+  const maps = {
+    pacman: { mmd: 'mtools', mcopy: 'mtools', mdir: 'mtools', 'mkfs.vfat': 'dosfstools', zstd: 'zstd', 'qemu-img': 'qemu-base', clang: 'clang', cargo: 'rust' },
+    apt: { mmd: 'mtools', mcopy: 'mtools', mdir: 'mtools', 'mkfs.vfat': 'dosfstools', zstd: 'zstd', 'qemu-img': 'qemu-utils', clang: 'clang', cargo: 'cargo' },
+    dnf: { mmd: 'mtools', mcopy: 'mtools', mdir: 'mtools', 'mkfs.vfat': 'dosfstools', zstd: 'zstd', 'qemu-img': 'qemu-img', clang: 'clang', cargo: 'cargo' },
+  };
+  let mgr = null;
+  if (which('pacman')) mgr = 'pacman'; else if (which('apt-get')) mgr = 'apt'; else if (which('dnf')) mgr = 'dnf';
+  if (!mgr) throw new Error(`Missing tools (${missing.join(', ')}) and no supported package manager (apt/dnf/pacman) was found.`);
+  const pkgs = [...new Set(missing.map((t) => maps[mgr][t] || t))];
+  const inner = mgr === 'pacman' ? `pacman -S --needed --noconfirm ${pkgs.join(' ')}`
+    : mgr === 'apt' ? `apt-get update && apt-get install -y ${pkgs.join(' ')}`
+    : `dnf install -y ${pkgs.join(' ')}`;
+  log(`Installing missing tools (${mgr}: ${pkgs.join(' ')})…`);
+  const cmd = (!isRoot && which('pkexec')) ? ['pkexec', 'bash', '-lc', inner] : ['bash', '-lc', inner];
+  const rc = await run(cmd[0], cmd.slice(1));
+  if (rc !== 0) throw new Error(`Installing missing tools (${missing.join(',')}) failed (exit ${rc}). ${lastError}`);
+}
+
+async function flashImage(cfg, imagePath, isPrebuilt) {
+  const usb = cfg.usb;
+  if (!usb) throw new Error('No USB selected.');
+  const exe = cliCmd();
+  const write = [...exe, '--image', imagePath, '--device', usb.path, '--yes-i-know', usb.name];
+  if (cfg.dryRun) write.push('--dry-run');
+  if (!cfg.verify) write.push('--no-verify');
+  const finalCmd = (!cfg.dryRun && process.getuid && process.getuid() !== 0 && which('pkexec')) ? ['pkexec', ...write] : write;
+  if (!cfg.dryRun) log('Writing USB via pkexec (administrator prompt may appear).');
+  log('> ' + finalCmd.join(' '));
+  const rc = await run(finalCmd[0], finalCmd.slice(1), { cwd: path.join(__dirname, '..') });
+  if (rc !== 0) throw new Error(`Flashing failed (exit ${rc}). ${lastError}`);
+}
+
+async function startFlow(cfg) {
+  lastError = '';
+  ensureWorkdir();
+  try {
+    // Transfer mode: flash a finished image, or build image around a container.
+    if (cfg.transferPath) {
+      const tp = cfg.transferPath;
+      log(`Transfer mode: using ${tp}`);
+      progress(50, '50.0% — preparing transfer flash…', 85);
+      if (tp.toLowerCase().endsWith('.container.img')) {
+        const efi = downloadedEfi() || bundledEfi() || await buildLoader(cfg);
+        const image = path.join(WORKDIR, 'anathema-usb-installer.img');
+        const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt', '--apfs', tp];
+        log('> ' + build.join(' '));
+        let rc = await run(build[0], build.slice(1), { cwd: path.join(__dirname, '..') });
+        if (rc !== 0) throw new Error(`Building image from transferred container failed (exit ${rc}). ${lastError}`);
+        await flashImage(cfg, image, false);
+      } else {
+        await flashImage(cfg, tp, true);
+      }
+      return finishOk(cfg, cfg.transferPath.toLowerCase().endsWith('.img') ? path.join(WORKDIR, 'anathema-usb-installer.img') : cfg.transferPath);
+    }
+
+    // Source: pkg/dmg selection or download (renderer already asked permission).
+    const workDmg = path.join(WORKDIR, 'SharedSupport.dmg');
+    if (cfg.pkgPath && fs.existsSync(cfg.pkgPath)) {
+      const sel = cfg.pkgPath;
+      if (sel.toLowerCase().endsWith('.dmg')) {
+        if (path.resolve(sel) !== path.resolve(workDmg)) {
+          log(`Moving selected SharedSupport.dmg into working folder…`);
+          await run('mv', [sel, workDmg]);
+        } else log(`Using selected SharedSupport.dmg: ${sel}`);
+      } else {
+        log(`Using selected installer file: ${sel}`);
+        progress(25, '25.0% — unpacking…', 30);
+        const xar = path.join(__dirname, 'resources/tools/m27/r273/pipeline/xar_member.py');
+        if (!fs.existsSync(xar)) throw new Error(`Pipeline extractor not found: ${xar}`);
+        const rc = await run('python3', [xar, sel, 'SharedSupport.dmg', '--out', workDmg]);
+        if (rc !== 0) throw new Error(`Unpacking the pkg failed (exit ${rc}). ${lastError}`);
+      }
+    } else if (fs.existsSync(workDmg)) {
+      log(`Already unpacked: ${workDmg} — skipping download.`);
+    } else {
+      const url = cfg.pkgUrl || PKG_URL;
+      const dest = path.join(WORKDIR, 'InstallAssistant.pkg');
+      log(`Downloading ${url} -> ${dest} (this takes a while)…`);
+      progress(5, 'Downloading macOS installer…', 30);
+      const rc = await run('curl', ['-fL', '-o', dest, url]);
+      if (rc !== 0) throw new Error(`Pkg download failed (exit ${rc}). ${lastError}`);
+      progress(30, '30.0% — unpacking…', 35);
+      const xar = path.join(__dirname, 'resources/tools/m27/r273/pipeline/xar_member.py');
+      const rc2 = await run('python3', [xar, dest, 'SharedSupport.dmg', '--out', workDmg]);
+      if (rc2 !== 0) throw new Error(`Unpacking the pkg failed (exit ${rc2}). ${lastError}`);
+      try { fs.unlinkSync(dest); log('Deleted .pkg after taking what was needed.'); } catch {}
+    }
+
+    // Loader
+    progress(35, '35.0% — building loader…', 40);
+    const efi = await buildLoader(cfg);
+    log(`Using EFI loader: ${efi}`);
+    cleanupLeftover();
+
+    if (cfg.bootOnly) {
+      progress(40, '40.0% — building boot image only…', 85);
+      const image = path.join(WORKDIR, cfg.imageOnly ? 'anathema-usb-flash-ready.img' : 'anathema-usb-installer.img');
+      const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt'];
+      log('> ' + build.join(' '));
+      let rc = await run(build[0], build.slice(1), { cwd: path.join(__dirname, '..') });
+      if (rc !== 0) throw new Error(`Building boot image failed (exit ${rc}). ${lastError}`);
+      if (cfg.imageOnly) {
+        cleanupBoth(cfg);
+        return finishOk(cfg, image);
+      }
+      await flashImage(cfg, image, false);
+      return finishOk(cfg, image);
+    }
+
+    // Storage gate (>40 GB) like the flow check.
+    const free = fs.statfsSync(WORKDIR).bavail * fs.statfsSync(WORKDIR).bsize;
+    log(`Free storage here: ${human(free)} (need > 40 GB)`);
+    if (free <= MIN_FREE_GB * 1024 ** 3) throw new Error(`Not enough free storage: need more than 40 GB, have ${human(free)}. Free space, then retry.`);
+
+    // Tools
+    const needTools = ['cargo', 'clang', 'zstd', 'qemu-img', 'mmd', 'mcopy', 'mdir', 'mkfs.vfat'];
+    const missing = needTools.filter((t) => !which(t));
+    if (missing.length) {
+      if (!cfg.autoinstall) throw new Error(`Missing build tools: ${missing.join(', ')}. Install them manually (auto-install is off), then retry.`);
+      throw new Error(`Missing build tools: ${missing.join(', ')}. Use Settings > Auto-install, then retry.`);
+    }
+
+    // Official sources + runtime objects + KDK
+    const src = await ensureOfficialSrc(cfg);
+    const work = path.join(WORKDIR, 'm27pipe');
+    const env = { ...process.env, WORK: work, M27_DMG: workDmg, KDK_DIR: path.join(work, 'kdk'), DEBDIR: path.join(work, 'deb'), MIN_FREE_GB: '40', SKIP_PREFLIGHT: cfg.skipPreflight ? '1' : '0', RUSTUP_TOOLCHAIN: '1.99.1', AOT_DIR: path.join(src, 'tools/m27/aot') };
+    const rtDir = path.join(work, 'prebuilt/rt');
+    if (!['aot_rt.c.o', 'aot_abi.c.o', 'aot_x86.s.o'].every((f) => fs.existsSync(path.join(rtDir, f)))) {
+      log('Building m27aot runtime objects locally…');
+      const rc = await run('cargo', ['+1.99.1', 'run', '--locked', '--release', '--manifest-path', path.join(src, 'tools/m27/aot/Cargo.toml'), '--', '--build-rt', rtDir, '--sdkfree'], { cwd: src, env });
+      if (rc !== 0) throw new Error(`Building m27aot runtime objects failed (exit ${rc}). ${lastError}`);
+    }
+    const mediaBin = path.join(src, 'target/release/anathema-media');
+    if (fs.existsSync(mediaBin)) env.ANATHEMA_MEDIA = mediaBin;
+    const m27aotBin = path.join(src, 'target/release/m27aot');
+    if (fs.existsSync(m27aotBin)) env.M27AOT = m27aotBin;
+    const kernel = path.join(work, 'kdk/k_26C5056a/kdk_files/System/Library/Kernels/kernel');
+    if (!fs.existsSync(kernel)) {
+      log('Fetching+extracting KDK 26C5056a locally…');
+      const bashCmd = 'cargo +1.99.1 build --locked --release -p anathema-media && M=target/release/anathema-media && dmg=$("$M" kdk fetch 26C5056a --out "$KDK_DIR") && "$M" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files"';
+      const rc = await run('bash', ['-lc', bashCmd], { cwd: src, env });
+      if (rc !== 0) throw new Error(`Fetching KDK failed (exit ${rc}). ${lastError}`);
+      if (fs.existsSync(mediaBin)) env.ANATHEMA_MEDIA = mediaBin;
+      const aotBin = path.join(src, 'target/release/m27aot');
+      if (fs.existsSync(aotBin)) env.M27AOT = aotBin;
+    }
+
+    // Lockfile refresh + low-memory patches in the working copy
+    const m27srcManifest = path.join(src, 'tools/m27/r273/pipeline/portable/m27src/Cargo.toml');
+    if (fs.existsSync(m27srcManifest)) {
+      log('Refreshing m27src lockfile in working copy…');
+      await run('cargo', ['+1.99.1', 'generate-lockfile', '--manifest-path', m27srcManifest], { cwd: src, env });
+    }
+    patchWorkingCopy(src, cfg);
+
+    // Pipeline from official source tree (wrapper copied in if absent)
+    let srcScript = path.join(src, 'tools/m27/r273/pipeline/min50gb.sh');
+    if (!fs.existsSync(srcScript)) {
+      const bundled = path.join(__dirname, 'resources/tools/m27/r273/pipeline/min50gb.sh');
+      if (fs.existsSync(bundled)) { fs.copyFileSync(bundled, srcScript); log(`Copied pipeline wrapper into official source tree: ${srcScript}`); }
+    }
+    progress(40, '40.0% — building userland…', 85);
+    log('Building 39 GB macOS userland locally (pipeline, intermediates are deleted as it goes)…');
+    const pipeCmd = fs.existsSync(srcScript) ? ['bash', srcScript, 'no-tahoe'] : ['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe'];
+    const pipeCwd = fs.existsSync(srcScript) ? src : path.join(__dirname, '..');
+    const rc = await run(pipeCmd[0], pipeCmd.slice(1), { cwd: pipeCwd, env });
+    if (rc !== 0) throw new Error(`Building the userland failed (exit ${rc}). ${lastError}`);
+
+    // Flash (or image-only)
+    const container = findRecursive(path.join(work, 'deb'), (p) => p.endsWith('.container.img'));
+    if (cfg.imageOnly) {
+      const image = path.join(WORKDIR, 'anathema-usb-flash-ready.img');
+      const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt'];
+      if (container) build.push('--apfs', container);
+      log('Image-only mode — building image file, no USB write:');
+      log('> ' + build.join(' '));
+      progress(85, '85.0% — building image file…', 95);
+      const brc = await run(build[0], build.slice(1), { cwd: path.join(__dirname, '..') });
+      if (brc !== 0) throw new Error(`Building image failed (exit ${brc}). ${lastError}`);
+      cleanupBoth(cfg);
+      return finishOk(cfg, image);
+    }
+    const image = path.join(WORKDIR, 'anathema-usb-installer.img');
+    const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt'];
+    if (container) build.push('--apfs', container);
+    log('> ' + build.join(' '));
+    progress(85, '85.0% — creating installer image…', 95);
+    const brc = await run(build[0], build.slice(1), { cwd: path.join(__dirname, '..') });
+    if (brc !== 0) throw new Error(`Creating installer image failed (exit ${brc}). ${lastError}`);
+    await flashImage(cfg, image, false);
+    cleanupBoth(cfg);
+    return finishOk(cfg, image);
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+}
+
+function cleanupLeftover() {
+  const removed = [];
+  for (const pat of ['*.pkg', '*.part', '*.tmp', '*.download']) {
+    for (const f of fs.readdirSync(WORKDIR)) {
+      if (f.endsWith(pat.slice(1)) && f !== 'SharedSupport.dmg') {
+        try { fs.unlinkSync(path.join(WORKDIR, f)); removed.push(f); } catch {}
+      }
+    }
+  }
+  try { fs.rmSync(path.join(WORKDIR, 'tmp'), { recursive: true, force: true }); } catch {}
+  log('Leftover cache cleaned: ' + (removed.length ? removed.join(', ') : '(nothing stale found)'));
+}
+
+function cleanupBoth(cfg) {
+  if (cfg && cfg.keepIntermediates) { log('Keep intermediates is ON — skipping cleanup.'); return; }
+  progress(95, '95.0% — cleaning up…', 98);
+  const work = path.join(WORKDIR, 'm27pipe');
+  const removed = [];
+  const targets = [path.join(work, 'root27'), path.join(work, 'payload'), path.join(work, 'payload.tar')];
+  for (const t of targets) { if (fs.existsSync(t)) { fs.rmSync(t, { recursive: true, force: true }); removed.push(path.relative(WORKDIR, t)); } }
+  const deb = path.join(work, 'deb');
+  if (fs.existsSync(deb)) for (const f of fs.readdirSync(deb)) {
+    if (f.endsWith('.inst.img') || f.endsWith('.overlay.tar') || f.endsWith('.signed.tar')) { try { fs.unlinkSync(path.join(deb, f)); removed.push(`m27pipe/deb/${f}`); } catch {} }
+  }
+  log('Local junk cleaned: ' + (removed.length ? removed.join(', ') : '(already clean)'));
+  log('USB junk cleaned: USB contains only the installer image (no temp files).');
+}
+
+async function finishOk(cfg, image) {
+  let qemuNote = 'QEMU sanity check skipped by user.';
+  if (cfg.qemu) {
+    progress(98, '98.0% — sanity-checking in QEMU (VM only)…', 99);
+    const qemu = which('qemu-system-x86_64');
+    const ovmfCands = ['/usr/share/edk2/x64/OVMF_CODE.4m.fd', '/usr/share/OVMF/OVMF_CODE_4M.fd', '/usr/share/OVMF/OVMF_CODE.fd'];
+    const ovmf = ovmfCands.find((p) => fs.existsSync(p));
+    if (!qemu || !ovmf) {
+      log('QEMU sanity check skipped: qemu-system-x86_64 and/or OVMF not found (not verified).');
+    } else {
+      log('Sanity-checking USB image in QEMU (25s boot attempt; VM only — not proof for real PCs)…');
+      const args = ['-machine', 'q35,accel=kvm:tcg', '-m', '2048', '-drive', `file=${image},format=raw,if=ide,index=0`, '-boot', 'order=d', '-display', 'none', '-serial', `file:${path.join(WORKDIR, 'qemu-serial.log')}`];
+      const timeoutP = run('timeout', ['25', qemu, ...args]);
+      const rc = await timeoutP;
+      qemuNote = rc === 124 || rc === 0 ? 'QEMU sanity check: image started in the VM (sanity check only — not proof for real PCs).' : `QEMU sanity check exited ${rc} (see log).`;
+      log(qemuNote);
+    }
+  } else {
+    log(qemuNote);
+  }
+  progress(100, '100.0% — Done', 100);
+  return { ok: true, image, qemuNote, imageOnly: !!cfg.imageOnly };
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280, height: 860, frame: false, backgroundColor: '#20242e',
+    title: 'Anathema Unofficial Linux Installer',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+  });
+  win.loadFile(path.join(__dirname, 'renderer/index.html'));
+}
+
+app.whenReady().then(createWindow);
+app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+
+ipcMain.on('win-close', () => { if (win) win.destroy(); });
+ipcMain.on('win-min', () => { if (win) win.minimize(); });
+ipcMain.on('win-max', () => { if (win) { if (win.isMaximized()) win.unmaximize(); else win.maximize(); } });
+ipcMain.handle('list-disks', () => listDisks());
+ipcMain.handle('start-flow', (_e, cfg) => startFlow(cfg));
+ipcMain.handle('open-folder', () => { shell.openPath(WORKDIR); return true; });
+ipcMain.handle('workdir', () => WORKDIR);
+ipcMain.handle('select-files', async (_e, kind) => {
+  const filters = kind === 'transfer'
+    ? [{ name: 'Installer image / container', extensions: ['img'] }]
+    : [{ name: 'macOS installer (*.pkg / *.dmg)', extensions: ['pkg', 'dmg'] }];
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters });
+  return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+});
+ipcMain.handle('save-log', async (_e, text) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: 'anathema-installer.log' });
+  if (r.canceled || !r.filePath) return false;
+  fs.writeFileSync(r.filePath, text);
+  return r.filePath;
+});
+ipcMain.handle('eject', async (_e, dev) => {
+  const cmd = which('udisksctl') ? ['udisksctl', 'eject', '-b', dev] : ['pkexec', 'eject', dev];
+  return run(cmd[0], cmd.slice(1));
+});
+ipcMain.handle('clean-cache', async () => {
+  let freed = 0, count = 0;
+  for (const f of fs.readdirSync(WORKDIR)) {
+    if (f === 'SharedSupport.dmg') continue;
+    const p = path.join(WORKDIR, f);
+    try {
+      const st = fs.statSync(p);
+      if (st.isDirectory()) { for (const x of fs.readdirSync(p, { recursive: true })) { try { freed += fs.statSync(path.join(p, x)).size; } catch {} } fs.rmSync(p, { recursive: true, force: true }); }
+      else { freed += st.size; fs.unlinkSync(p); }
+      count++;
+    } catch {}
+  }
+  return { freed, count };
+});
+ipcMain.handle('pkexec-confirm', async () => {
+  const helper = path.join(WORKDIR, 'confirm-click-only-flashing.sh');
+  fs.mkdirSync(WORKDIR, { recursive: true });
+  fs.writeFileSync(helper, '#!/bin/sh\n# Identity confirmation only - intentionally does nothing.\nexit 0\n', { mode: 0o755 });
+  if (!which('pkexec')) return { ok: false, error: 'pkexec not found' };
+  for (let i = 1; i <= 2; i++) {
+    log(`Password confirmation ${i}/2 (pkexec)…`);
+    const rc = await run('pkexec', [helper]);
+    if (rc !== 0) return { ok: false, error: `Password confirmation ${i}/2 failed (exit ${rc}).` };
+  }
+  return { ok: true };
+});

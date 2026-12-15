@@ -1,0 +1,340 @@
+const $ = (id) => document.getElementById(id);
+let WORKDIR = '~/linux-anathema';
+let step = 0;
+let disks = [];
+let selectedDisk = null;
+let pkgPath = null;
+let transferPath = null;
+let running = false;
+let logPaused = false;
+let heldLogs = [];
+let verbose = true;
+let progressPct = 0;
+let stageCap = 100;
+let flashTimer = null;
+let lastCfg = null;
+
+function showPage(i) {
+  step = Math.max(0, Math.min(5, i));
+  document.querySelectorAll('.page').forEach((el) => el.classList.toggle('active', Number(el.dataset.page) === step));
+  $('backBtn').style.visibility = step > 0 ? 'visible' : 'hidden';
+  $('skipBtn').style.visibility = step < 2 ? 'visible' : 'hidden';
+  $('nextBtn').style.visibility = step < 5 ? 'visible' : 'hidden';
+}
+function setProgress(pct, text) {
+  progressPct = Math.max(0, Math.min(100, pct));
+  $('progressBar').style.width = progressPct + '%';
+  $('progressText').textContent = text || (progressPct.toFixed(1) + '%');
+}
+function appendLog(line) {
+  if (logPaused) { heldLogs.push(line); return; }
+  if (!verbose) {
+    const st = line.trimStart();
+    if (/^(Compiling|Updating|Locking|Finished|Downloaded|Blocking waiting)/.test(st) || line.includes('Updating crates.io index')) return;
+  }
+  const el = $('logView');
+  el.textContent += line + '\n';
+  el.scrollTop = el.scrollHeight;
+}
+function setRunning(on) {
+  running = on;
+  $('nextBtn').disabled = on;
+  $('backBtn').disabled = on;
+  $('skipBtn').disabled = on;
+}
+
+let modalResolve = null;
+let modalInputNeeded = false;
+function showModal({ title, text, input = false, okLabel = 'OK', cancelLabel = 'Cancel', okClass = '' }) {
+  return new Promise((resolve) => {
+    $('modalTitle').textContent = title;
+    $('modalText').textContent = text;
+    $('modalInput').classList.toggle('hidden', !input);
+    $('modalInput').value = '';
+    $('modalOk').textContent = okLabel;
+    $('modalOk').className = 'pill-btn ' + okClass;
+    $('modalCancel').textContent = cancelLabel;
+    $('modal').classList.remove('hidden');
+    modalResolve = resolve;
+    modalInputNeeded = input;
+    if (input) setTimeout(() => $('modalInput').focus(), 50);
+  });
+}
+$('modalOk').addEventListener('click', () => {
+  const v = $('modalInput').value.trim();
+  $('modal').classList.add('hidden');
+  const r = modalResolve; modalResolve = null;
+  if (r) r(modalInputNeeded ? v : true);
+});
+$('modalCancel').addEventListener('click', () => {
+  $('modal').classList.add('hidden');
+  const r = modalResolve; modalResolve = null;
+  if (r) r(false);
+});
+async function askPermission(title, text, okLabel = 'Allow') {
+  return showModal({ title, text, okLabel, cancelLabel: 'Cancel' });
+}
+async function askTypeConfirm(title, expected) {
+  let v = await showModal({ title, text: `Type “${expected}” to confirm, then click Confirm.`, input: true, okLabel: 'Confirm' });
+  while (v && v !== expected) {
+    $('modalInput').value = '';
+    v = await showModal({ title, text: `Type “${expected}” exactly to confirm.`, input: true, okLabel: 'Confirm' });
+  }
+  return !!v;
+}
+
+function updateSelectedLabel() {
+  const el = $('selectedLabel');
+  if (selectedDisk) {
+    el.textContent = `✓ Selected: ${selectedDisk.path} (${selectedDisk.name})`;
+    el.style.color = '#1d1d1f';
+    el.style.fontWeight = '600';
+  } else {
+    el.textContent = 'No drive selected — plug in a USB and click Refresh.';
+    el.style.color = '';
+    el.style.fontWeight = '';
+  }
+  const info = $('usbInfoLabel');
+  if (info) {
+    info.textContent = selectedDisk ? `${selectedDisk.path} · ${selectedDisk.model || 'USB Disk'} · ${(selectedDisk.size / 1e9).toFixed(1)} GB` : 'No drive selected';
+  }
+}
+
+async function refreshDisks() {
+  disks = await window.api.listDisks();
+  const list = $('diskList');
+  list.innerHTML = '';
+  if (!disks.length) {
+    list.innerHTML = '<div class="row"><div><div class="row-title">No USB drive detected</div><div class="row-sub">Plug in a 16 GB+ USB drive, then click Refresh.</div></div></div>';
+    selectedDisk = null;
+  } else {
+    const usable = disks.filter((d) => !d.mounts.length);
+    if (!selectedDisk || !disks.some((d) => d.name === selectedDisk.name)) {
+      selectedDisk = usable.length === 1 ? usable[0] : disks[0];
+    }
+    for (const d of disks) {
+      const row = document.createElement('div');
+      row.className = 'disk-row' + (selectedDisk && d.name === selectedDisk.name ? ' selected' : '');
+      row.innerHTML = `<div class="row-title">USB drive (${d.name})</div><div class="row-sub">${d.path} • ${(d.size / 1e9).toFixed(1)} GB • ${d.model || 'USB Disk'}${d.mounts.length ? ' • mounted: ' + d.mounts.join(', ') : ''}</div>`;
+      row.addEventListener('click', () => {
+        selectedDisk = d;
+        document.querySelectorAll('.disk-row').forEach((r) => r.classList.remove('selected'));
+        row.classList.add('selected');
+        updateSelectedLabel();
+      });
+      list.appendChild(row);
+    }
+  }
+  updateSelectedLabel();
+  updateStorageLabel();
+}
+
+function updateStorageLabel() {
+  const el = $('storageLabel');
+  if (!el) return;
+  el.textContent = `Working folder: ${WORKDIR}`;
+}
+
+async function proceedUsb() {
+  await refreshDisks();
+  const d = selectedDisk;
+  if (!d) { await showModal({ title: 'No USB selected', text: 'Plug in a USB drive (16 GB+) and select it above.', okLabel: 'OK', cancelLabel: 'Cancel' }); return false; }
+  if (d.mounts.length) { await showModal({ title: 'USB is mounted', text: `USB ${d.path} is mounted at ${d.mounts.join(', ')}. Unmount it (button below / drive menu), then retry.`, okLabel: 'OK', cancelLabel: 'Cancel' }); return false; }
+  const mode = $('confirmSel') ? $('confirmSel').value : 'twice';
+  window.__confirmMode = mode;
+  if (mode === 'click') {
+    appendLog(`Flash confirmation: click-only mode for ${d.path}.`);
+    return true;
+  }
+  if (mode === 'once') {
+    return await askTypeConfirm('Confirm flash', d.name);
+  }
+  const first = await askTypeConfirm('Confirm flash (1 of 2)', d.name);
+  if (!first) return false;
+  return await askTypeConfirm('Confirm flash (2 of 2)', d.name);
+}
+
+function collectCfg() {
+  return {
+    transferPath: $('transferSw').checked ? transferPath : null,
+    pkgPath,
+    pkgUrl: $('pkgUrlInput').value.trim(),
+    srcUrl: $('srcUrlInput').value.trim(),
+    imageOnly: $('imageOnlySw').checked,
+    dryRun: $('drySw').checked,
+    qemu: $('qemuSw').checked,
+    verify: $('verifySw').checked,
+    lowmem: $('lowmemSw').checked,
+    autoinstall: $('autoinstallSw').checked,
+    skipPreflight: $('preflightSw').checked,
+    bootOnly: $('bootonlySw').checked,
+    keepIntermediates: $('keepSw').checked,
+    threadsCap: Number($('threadsSel').value),
+    cacheChunks: Number($('cacheSel').value),
+    usb: selectedDisk ? { name: selectedDisk.name, path: selectedDisk.path } : null,
+  };
+}
+
+async function runFlow() {
+  const cfg = collectCfg();
+  lastCfg = cfg;
+  setRunning(true);
+  showPage(5);
+  setProgress(1, 'Setting up…');
+  const res = await window.api.startFlow(cfg);
+  setRunning(false);
+  if (res.ok) {
+    const msg = cfg.imageOnly
+      ? `Image ready: ${res.image}\n\nCopy this .img file to the other PC and flash it there with Transfer mode.\n\n${res.qemuNote || ''}`
+      : `You are done — USB installer is ready.\n\n${res.qemuNote || ''}\nSafely eject the USB and boot from it (UEFI, Secure Boot off).`;
+    await showModal({ title: 'Done', text: msg, okLabel: 'Done', cancelLabel: 'Close' });
+    if ($('autocloseSw').checked) window.api.windowClose();
+  } else {
+    const retry = await showModal({ title: 'Setup failed', text: `${res.error || 'Unknown error'}\n\nRetry, or cancel?`, okLabel: 'Retry', cancelLabel: 'Cancel' });
+    if (retry) runFlow();
+  }
+}
+
+async function cardNext() {
+  if (running) return;
+  if (step === 0) { showPage(1); return; }
+  if (step === 1) { showPage(2); return; }
+  if (step === 2) {
+    if ($('transferSw').checked) {
+      if (!transferPath) { await pickTransfer(); return; }
+      showPage(3);
+      return;
+    }
+    if (!pkgPath) {
+      const ok = await askPermission('Fetch macOS 27 installer?', `Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n${$('pkgUrlInput').value.trim() || 'https://swcdn.apple.com/content/downloads/38/37/142-68308-A_7S445YKLWQ/6d14zqq0ilxw3in70mvses07vx2ophpg1r/InstallAssistant.pkg'}`, 'Allow');
+      if (!ok) return;
+    }
+    showPage(3);
+    return;
+  }
+  if (step === 3) { showPage(4); return; }
+  if (step === 4) {
+    const ok = await proceedUsb();
+    if (ok) runFlow();
+  }
+}
+
+async function pickPkg() {
+  const p = await window.api.selectFiles('pkg');
+  if (p) { pkgPath = p; $('pkgLabel').textContent = p; appendLog('Selected macOS installer file: ' + p); }
+}
+async function pickTransfer() {
+  const p = await window.api.selectFiles('transfer');
+  if (p) { transferPath = p; $('transferSw').previousElementSibling; appendLog('Transferred file selected: ' + p); }
+  else { $('transferSw').checked = false; appendLog('Transfer file picker cancelled — transfer mode off.'); }
+}
+
+window.api.onLog((line) => {
+  appendLog(line);
+  if (running && progressPct < stageCap) setProgress(Math.min(stageCap, progressPct + 0.1));
+});
+window.api.onProgress((p) => {
+  stageCap = p.cap != null ? p.cap : 100;
+  setProgress(p.pct, p.text);
+});
+
+$('nextBtn').addEventListener('click', cardNext);
+$('backBtn').addEventListener('click', () => { if (!running) showPage(step - 1); });
+$('skipBtn').addEventListener('click', () => {
+  if (running) return;
+  if (step === 0) showPage(1);
+  else if (step === 1) showPage(3);
+});
+$('selectPkgBtn').addEventListener('click', pickPkg);
+$('transferSw').addEventListener('change', (e) => { if (e.target.checked && !transferPath) pickTransfer(); });
+$('refreshBtn').addEventListener('click', refreshDisks);
+$('unmountBtn').addEventListener('click', async () => {
+  if (!selectedDisk) { await showModal({ title: 'No drive selected', text: 'Select a USB drive first.', okLabel: 'OK', cancelLabel: 'Cancel' }); return; }
+  if (!selectedDisk.mounts.length) { appendLog(`${selectedDisk.path} is not mounted.`); await refreshDisks(); return; }
+  for (const mp of selectedDisk.mounts) {
+    appendLog('Unmounting ' + mp + '…');
+    await window.api.eject(selectedDisk.path);
+    break;
+  }
+  await refreshDisks();
+});
+$('tlClose').addEventListener('click', () => window.api.windowClose());
+$('tlMin').addEventListener('click', () => window.api.windowMinimize());
+$('tlMax').addEventListener('click', () => window.api.windowMaximize());
+$('gearBtn').addEventListener('click', () => { $('settings').classList.remove('hidden'); updateStorageLabel(); updateSelectedLabel(); });
+$('settingsClose').addEventListener('click', () => $('settings').classList.add('hidden'));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!$('settings').classList.contains('hidden')) $('settings').classList.add('hidden');
+    else if (!$('modal').classList.contains('hidden')) $('modalCancel').click();
+  }
+});
+$('openFolderBtn').addEventListener('click', () => window.api.openFolder(WORKDIR));
+$('ejectBtn').addEventListener('click', async () => {
+  if (!selectedDisk) { await showModal({ title: 'No drive selected', text: 'Select a USB drive first.', okLabel: 'OK', cancelLabel: 'Cancel' }); return; }
+  await window.api.eject(selectedDisk.path);
+  await refreshDisks();
+  appendLog('Drive ejected: ' + selectedDisk.path);
+});
+$('cleanCacheBtn').addEventListener('click', async () => {
+  const ok = await showModal({ title: 'Clean cache?', text: 'Delete everything in ~/linux-anathema except SharedSupport.dmg?', okLabel: 'Clean cache', cancelLabel: 'Cancel', okClass: 'primary' });
+  if (!ok) return;
+  const r = await window.api.cleanCache(WORKDIR);
+  appendLog(`Cache cleaned: ${r.count} item(s), ~${(r.freed / 1e9).toFixed(1)} GB freed (SharedSupport.dmg kept).`);
+  updateStorageLabel();
+});
+$('logPauseBtn').addEventListener('click', () => {
+  logPaused = !logPaused;
+  $('logPauseBtn').textContent = logPaused ? 'Resume' : 'Pause';
+  if (!logPaused) {
+    for (const line of heldLogs) appendLog(line);
+    heldLogs = [];
+  }
+});
+$('copyLogBtn').addEventListener('click', async () => {
+  await navigator.clipboard.writeText($('logView').textContent);
+  appendLog('Log copied to clipboard.');
+});
+$('saveLogBtn').addEventListener('click', async () => {
+  const p = await window.api.saveLog($('logView').textContent);
+  if (p) appendLog('Log saved: ' + p);
+});
+$('verboseSw').addEventListener('change', (e) => { verbose = e.target.checked; });
+$('confirmSel').addEventListener('change', async (e) => {
+  const want = e.target.value;
+  const cur = window.__confirmMode || 'twice';
+  if (want !== 'click') {
+    window.__confirmMode = want;
+    if (want !== 'click') { $('banner').classList.add('hidden'); stopFlash(); }
+    appendLog('Flash confirmation strictness: ' + want);
+    return;
+  }
+  const ok = await showModal({ title: '⚠️ Click-only is dangerous', text: 'Click-only removes typed confirmation.\n\nAnyone who can touch this PC — a stranger, a visitor, or malware running as your user — could flash or erase a USB with one click.\n\nRecommended: keep “Type twice”.\n\nContinue anyway? You will be asked for your password twice (pkexec, nothing is executed) to enable this.', okLabel: 'Continue anyway', cancelLabel: 'Cancel — keep protection', okClass: 'primary' });
+  if (!ok) { e.target.value = cur; appendLog('Click-only cancelled — previous confirmation mode kept.'); return; }
+  appendLog('Click-only requested — confirming with your password twice (pkexec, nothing executed)…');
+  const r = await window.api.pkexecConfirm();
+  if (r && r.ok) {
+    window.__confirmMode = 'click';
+    $('banner').classList.remove('hidden');
+    startFlash();
+    appendLog('⚠️ Click-only ENABLED (confirmed twice with password). Red warning bar is showing.');
+  } else {
+    e.target.value = cur;
+    appendLog('Password confirmation failed — click-only NOT enabled (previous mode kept).');
+  }
+});
+function startFlash() {
+  stopFlash();
+  let on = false;
+  flashTimer = setInterval(() => {
+    on = !on;
+    $('banner').classList.toggle('warn-b', on);
+  }, 500);
+}
+function stopFlash() { if (flashTimer) { clearInterval(flashTimer); flashTimer = null; } $('banner').classList.remove('warn-b'); }
+window.__confirmMode = 'twice';
+$('workdirLabel').textContent = WORKDIR;
+$('folderLabel').textContent = WORKDIR;
+window.api.workdir().then((d) => { WORKDIR = d; $('workdirLabel').textContent = d; $('folderLabel').textContent = d; });
+showPage(0);
+refreshDisks();

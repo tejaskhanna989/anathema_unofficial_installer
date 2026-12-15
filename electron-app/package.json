@@ -1,0 +1,45 @@
+{
+  "name": "anathema-unofficial-linux-installer",
+  "version": "1.0.2",
+  "description": "Anathema Unofficial Linux Installer — downloads, builds locally, flashes USB",
+  "main": "main.js",
+  "author": "Anathema Unofficial Linux Installer contributors",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --linux AppImage"
+  },
+  "build": {
+    "appId": "org.anathema.Installer",
+    "productName": "Anathema Unofficial Linux Installer",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**",
+      "assets/**"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/target",
+        "to": "target"
+      },
+      {
+        "from": "resources/tools",
+        "to": "tools"
+      },
+      {
+        "from": "resources/usr",
+        "to": "usr"
+      }
+    ],
+    "linux": {
+      "target": "AppImage",
+      "category": "Utility",
+      "icon": "assets/icon.png"
+    }
+  },
+  "devDependencies": {
+    "electron": "^43.1.1",
+    "electron-builder": "^26.18.0"
+  }
+}
