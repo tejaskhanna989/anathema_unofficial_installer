@@ -1241,7 +1241,13 @@ class InstallerWindow(Adw.ApplicationWindow):
                 if media.exists():
                     env['ANATHEMA_MEDIA'] = str(media)
             self.queue.put(('log', 'Building 39 GB macOS userland locally (pipeline, intermediates are deleted as it goes)…'))
-            rc = self._stream_queue(['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe'], env=env)
+            # Run the pipeline from the official source tree in the working
+            # folder, NOT the AppImage bundle: the bundled scripts resolve
+            # REPO to the extracted AppDir, which has no crates/ tree.
+            if (src / 'tools/m27/r273/pipeline/min50gb.sh').exists():
+                rc = self._stream_queue(['bash', str(src / 'tools/m27/r273/pipeline/min50gb.sh'), 'no-tahoe'], env=env, cwd=src)
+            else:
+                rc = self._stream_queue(['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe'], env=env)
             self.queue.put(('userland_done', rc))
         threading.Thread(target=work_fn, daemon=True).start()
 
