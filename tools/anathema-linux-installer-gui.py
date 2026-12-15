@@ -124,7 +124,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.set_default_size(1280, 860)
         try:
             css = Gtk.CssProvider()
-            css.load_from_data(b'@keyframes clickwarn { 0% { background-color: #c01c28; } 50% { background-color: #6e0d16; } 100% { background-color: #c01c28; } } .click-warn { animation: clickwarn 1s linear infinite; } .setup-card { background-color: rgba(251,251,253,0.96); border-radius: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.35); padding: 36px; color: #1d1d1f; } .setup-title { font-size: 30px; font-weight: 700; color: #1d1d1f; } .setup-bg { background: linear-gradient(135deg, #7a6a8a, #3a4a6b); } .setup-continue { background-color: #e8e8ed; color: #1d1d1f; padding: 10px 26px; font-weight: 600; } .setup-skip { color: #0066cc; font-weight: 600; } .tl-btn { min-width: 14px; min-height: 14px; padding: 0; border-radius: 999px; border: none; box-shadow: inset 0 0 3px rgba(0,0,0,0.25); } .tl-close { background-color: #ff5f57; } .tl-min { background-color: #febc2e; } .tl-max { background-color: #28c840; } .setup-card label, .setup-card row, .setup-card entry { color: #1d1d1f; } .log-dark textview, .log-dark textview text { background-color: #1e1e1e; color: #e8e8e8; }')
+            css.load_from_data(b'@keyframes clickwarn { 0% { background-color: #c01c28; } 50% { background-color: #6e0d16; } 100% { background-color: #c01c28; } } .click-warn { animation: clickwarn 1s linear infinite; } .setup-card { background-color: rgba(251,251,253,0.96); border-radius: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.35); padding: 44px; color: #1d1d1f; } .setup-title { font-size: 30px; font-weight: 700; color: #1d1d1f; } .setup-bg { background: linear-gradient(135deg, #7a6a8a, #3a4a6b); } .setup-continue { background-color: #e8e8ed; color: #1d1d1f; padding: 10px 26px; font-weight: 600; } .setup-skip { color: #0066cc; font-weight: 600; } .tl-btn { min-width: 14px; min-height: 14px; padding: 0; border-radius: 999px; border: none; box-shadow: inset 0 0 3px rgba(0,0,0,0.25); } .tl-close { background-color: #ff5f57; } .tl-min { background-color: #febc2e; } .tl-max { background-color: #28c840; } .setup-card label, .setup-card row, .setup-card entry { color: #1d1d1f; } .log-dark textview, .log-dark textview text { background-color: #1e1e1e; color: #e8e8e8; } .setup-card preferencesgroup list, .setup-card preferencesgroup { background: transparent; } .setup-card preferencesgroup row { background-color: transparent; color: #1d1d1f; border-color: #e3e3e8; } .setup-card entry { background-color: #ffffff; color: #1d1d1f; border: 1px solid #d2d2d7; border-radius: 8px; } .setup-card button { color: #1d1d1f; } .setup-h1 { font-size: 30px; font-weight: 700; color: #1d1d1f; } .setup-h2 { font-size: 24px; font-weight: 700; color: #1d1d1f; } .setup-body { color: #6e6e73; font-size: 15px; }')
             Gdk.Display.get_default().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         except Exception:
             pass
@@ -239,21 +239,23 @@ class InstallerWindow(Adw.ApplicationWindow):
         self._step_idx = 0
 
         def step_page():
-            b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, valign=Gtk.Align.START, margin_top=6, margin_bottom=6)
+            b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, valign=Gtk.Align.START, margin_top=6, margin_bottom=6, margin_start=54, margin_end=54)
             return b
 
-        def step_heading(title, subtitle=None):
+        def step_heading(title, subtitle=None, center=False):
             hb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             t = Gtk.Label(label=title)
             t.add_css_class('setup-title')
-            t.set_halign(Gtk.Align.CENTER)
-            t.set_justify(Gtk.Justification.CENTER)
+            t.set_halign(Gtk.Align.CENTER if center else Gtk.Align.START)
+            t.set_xalign(0.5 if center else 0.0)
+            t.set_justify(Gtk.Justification.CENTER if center else Gtk.Justification.LEFT)
             hb.append(t)
             if subtitle:
                 s2 = Gtk.Label(label=subtitle, wrap=True)
-                s2.add_css_class('dim-label')
-                s2.set_halign(Gtk.Align.CENTER)
-                s2.set_justify(Gtk.Justification.CENTER)
+                s2.add_css_class('setup-body')
+                s2.set_halign(Gtk.Align.CENTER if center else Gtk.Align.START)
+                s2.set_xalign(0.5 if center else 0.0)
+                s2.set_justify(Gtk.Justification.CENTER if center else Gtk.Justification.LEFT)
                 hb.append(s2)
             return hb
 
@@ -262,12 +264,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         logo = logo_picture(110, 110)
         logo.set_halign(Gtk.Align.CENTER)
         s0.append(logo)
-        s0.append(step_heading('Anathema Unofficial Linux Installer', 'Downloads, builds locally, then flashes your USB.'))
+        s0.append(step_heading('Anathema Unofficial Linux Installer', 'Downloads, builds locally, then flashes your USB.', center=True))
         self.card_stack.add_named(s0, 'card0')
 
         # --- Step 1: Source (files + options) ---
         s1 = step_page()
-        _ic = svg_picture(FOLDER_SVG, 72, 72); _ic.set_halign(Gtk.Align.CENTER); s1.append(_ic)
+        _ic = svg_picture(FOLDER_SVG, 72, 72); _ic.set_halign(Gtk.Align.START); s1.append(_ic)
         s1.append(step_heading('Choose Your Installer Source', 'Select a macOS installer file below, or let the app download it for you.'))
         g = Adw.PreferencesGroup(title='Files')
         self.files_row = Adw.ActionRow(title='Working folder (always)', subtitle=str(DEFAULT_CACHE))
@@ -280,7 +282,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         g.add(self.pkg_row)
         s1.append(g)
         s2o = step_page()
-        _ic = svg_picture(SLIDERS_SVG, 72, 72); _ic.set_halign(Gtk.Align.CENTER); s2o.append(_ic)
+        _ic = svg_picture(SLIDERS_SVG, 72, 72); _ic.set_halign(Gtk.Align.START); s2o.append(_ic)
         s2o.append(step_heading('Options', 'How the build and flash should behave on this PC.'))
         g = Adw.PreferencesGroup(title='Options')
         self.transfer_row = Adw.SwitchRow(title='Use a file built on a powerful PC', subtitle='Select a finished installer image (.img) or APFS container (.container.img) transferred here — the app flashes it without building the userland.')
@@ -302,7 +304,7 @@ class InstallerWindow(Adw.ApplicationWindow):
 
         # --- Step 2: USB + flash options ---
         s2 = step_page()
-        _ic = svg_picture(USB_SVG, 130, 90); _ic.set_halign(Gtk.Align.CENTER); s2.append(_ic)
+        _ic = svg_picture(USB_SVG, 130, 90); _ic.set_halign(Gtk.Align.START); s2.append(_ic)
         s2.append(step_heading('Choose USB Drive', 'Select a drive, then continue.'))
         g = Adw.PreferencesGroup(title='1 · Choose USB drive')
         self.disk_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
@@ -326,7 +328,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         s2.append(row)
         self.card_stack.add_named(s2, 'card3')
         s4 = step_page()
-        _ic = svg_picture(BOLT_SVG, 72, 72); _ic.set_halign(Gtk.Align.CENTER); s4.append(_ic)
+        _ic = svg_picture(BOLT_SVG, 72, 72); _ic.set_halign(Gtk.Align.START); s4.append(_ic)
         s4.append(step_heading('Flash Options', 'Review dry-run and the optional QEMU sanity check.'))
         g = Adw.PreferencesGroup(title='2 · Flash USB')
         self.dry_row = Adw.SwitchRow(title='Dry run (recommended first time)', subtitle='Builds everything but does not erase the USB. Turn off only when ready to write for real.')
@@ -342,7 +344,7 @@ class InstallerWindow(Adw.ApplicationWindow):
 
         # --- Step 3: Setup (progress + log) ---
         s3 = step_page()
-        _ic = svg_picture(GEAR_SVG, 72, 72); _ic.set_halign(Gtk.Align.CENTER); s3.append(_ic)
+        _ic = svg_picture(GEAR_SVG, 72, 72); _ic.set_halign(Gtk.Align.START); s3.append(_ic)
         s3.append(step_heading('Setting Up…', 'Live progress and log — this screen stays until setup finishes.'))
         self.prog = Gtk.ProgressBar(show_text=True)
         self.prog.set_text('Ready')
