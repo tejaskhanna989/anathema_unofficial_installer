@@ -99,7 +99,7 @@ class InstallerWindow(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app)
         self.set_title('Anathema Unofficial Linux Installer')
-        self.set_default_size(980, 860)
+        self.set_default_size(1280, 860)
         try:
             css = Gtk.CssProvider()
             css.load_from_data(b'@keyframes clickwarn { 0% { background-color: #c01c28; } 50% { background-color: #6e0d16; } 100% { background-color: #c01c28; } } .click-warn { animation: clickwarn 1s linear infinite; }')
@@ -157,7 +157,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         tv.add_top_bar(hb)
 
         sc = Gtk.ScrolledWindow(vexpand=True)
-        clamp = Adw.Clamp(maximum_size=760)
+        clamp = Adw.Clamp(maximum_size=1440)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16,
                       margin_top=24, margin_bottom=24, margin_start=18, margin_end=18)
         clamp.set_child(box)
@@ -175,6 +175,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         sub.add_css_class('dim-label')
         sub.set_halign(Gtk.Align.CENTER)
         box.append(sub)
+        cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20, valign=Gtk.Align.START)
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, valign=Gtk.Align.START, hexpand=True)
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, valign=Gtk.Align.START, hexpand=True)
+        cols.append(left)
+        cols.append(right)
+        box.append(cols)
 
         # --- Working folder (fixed, never selectable) ---
         g = Adw.PreferencesGroup(title='Files')
@@ -186,7 +192,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.pkg_row.add_suffix(bpkg)
         self.pkg_row.set_activatable_widget(bpkg)
         g.add(self.pkg_row)
-        box.append(g)
+        left.append(g)
 
         # --- Options / preferences ---
         g = Adw.PreferencesGroup(title='Options')
@@ -203,7 +209,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.preflight_row = Adw.SwitchRow(title='Skip pipeline KVM/OVMF preflight', subtitle='This flow stops at the container; the QEMU check is separate and optional.')
         self.preflight_row.set_active(True)
         g.add(self.preflight_row)
-        box.append(g)
+        left.append(g)
 
         # --- USB ---
         g = Adw.PreferencesGroup(title='1 · Choose USB drive')
@@ -211,10 +217,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.disk_list.add_css_class('boxed-list')
         self.disk_list.connect('row-selected', lambda *_: self.update_selected_label())
         g.add(self.disk_list)
-        box.append(g)
+        left.append(g)
         self.selected_label = Gtk.Label(label='No drive selected', halign=Gtk.Align.START, xalign=0)
         self.selected_label.add_css_class('dim-label')
-        box.append(self.selected_label)
+        left.append(self.selected_label)
         row = Gtk.Box(spacing=8, halign=Gtk.Align.START)
         ref = Gtk.Button(label='Refresh drives')
         ref.connect('clicked', lambda *_: self.refresh_disks())
@@ -222,12 +228,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.unmount_button = Gtk.Button(label='Unmount drive')
         self.unmount_button.connect('clicked', lambda *_: self.unmount_selected())
         row.append(self.unmount_button)
-        box.append(row)
+        left.append(row)
 
         self.click_banner = Adw.Banner(title='⚠️ USB write protection is CLICK-ONLY — anyone with access to this PC can flash a USB. Switch back to Type twice in Settings.')
         self.click_banner.set_revealed(False)
         self.click_banner.add_css_class('click-warn')
-        box.append(self.click_banner)
+        right.append(self.click_banner)
 
         # --- Flash ---
         g = Adw.PreferencesGroup(title='2 · Flash USB')
@@ -239,30 +245,30 @@ class InstallerWindow(Adw.ApplicationWindow):
         g.add(self.qemu_row)
         self.confirm_row = Adw.EntryRow(title='For a real write, type USB disk name (example: sdb)')
         g.add(self.confirm_row)
-        box.append(g)
+        right.append(g)
         self.start = Gtk.Button(label='Start automatic setup')
         self.start.add_css_class('suggested-action')
         self.start.add_css_class('pill')
         self.start.set_halign(Gtk.Align.CENTER)
         self.start.connect('clicked', lambda *_: self.start_trick_flow())
-        box.append(self.start)
+        right.append(self.start)
         self.prog = Gtk.ProgressBar(show_text=True)
         self.prog.set_text('Ready')
-        box.append(self.prog)
+        right.append(self.prog)
         note = Gtk.Label(label='CI never downloads Apple files. The pinned Apple KDK is downloaded locally during the build.', wrap=True)
         note.add_css_class('dim-label')
         note.set_halign(Gtk.Align.CENTER)
-        box.append(note)
+        right.append(note)
 
         # --- Log (always visible) ---
         g = Adw.PreferencesGroup(title='Log')
         self.logbuf = Gtk.TextBuffer()
         tvw = Gtk.TextView(buffer=self.logbuf, editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
         self.log_view = tvw
-        sw = Gtk.ScrolledWindow(min_content_height=220)
+        sw = Gtk.ScrolledWindow(min_content_height=340)
         sw.set_child(tvw)
         g.add(sw)
-        box.append(g)
+        right.append(g)
 
         self.ensure_workdir()
         self.refresh_disks()
