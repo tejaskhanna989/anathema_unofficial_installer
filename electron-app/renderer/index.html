@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<img id="bg" alt="">
+<img id="bg" src="../assets/gg.jpg" alt="">
 <div id="card">
   <div id="topbar">
     <div id="traffic">
@@ -16,7 +16,7 @@
     </div>
     <button id="backBtn" class="circle-btn" title="Back">&#8249;</button>
     <div class="spacer"></div>
-    <button id="gearBtn" class="pill-btn" title="Settings">&#9881; Preferences</button>
+    <button id="gearBtn" class="pill-btn" title="Settings"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="15" height="15" style="vertical-align:-2px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5 5l2.1 2.1M16.9 16.9 19 19M19 5l-2.1 2.1M7.1 16.9 5 19"/></svg> Preferences</button>
     <button id="skipBtn" class="skip-link">Skip &#8250;</button>
   </div>
 
@@ -104,6 +104,13 @@
       <div class="row"><div><div class="row-title">Open working folder</div><div class="row-sub" id="folderLabel">~/linux-anathema</div></div><button id="openFolderBtn" class="pill-btn">Open</button></div>
       <div class="row"><div><div class="row-title">Clean cache now</div><div class="row-sub">Deletes everything in the working folder except SharedSupport.dmg.</div></div><button id="cleanCacheBtn" class="pill-btn">Clean…</button></div>
       <div class="row"><div><div class="row-title">Free space</div><div class="row-sub" id="storageLabel">—</div></div></div>
+    </div>
+    <div class="group"><div class="group-title">UI</div>
+      <div class="row"><div class="row-title">Background blur strength</div><select id="blurSel"><option value="0px">None</option><option value="12px">Light</option><option value="28px" selected>Full</option><option value="48px">Extra</option></select></div>
+      <div class="row"><div class="row-title">Glass opacity</div><select id="glassSel"><option value="0.35">Clear</option><option value="0.52" selected>Balanced</option><option value="0.75">Frosted</option><option value="0.97">Solid</option></select></div>
+      <div class="row"><div class="row-title">Accent colour</div><select id="accentSel"><option value="#0a84ff" selected>Blue</option><option value="#bf5af2">Purple</option><option value="#30d158">Green</option><option value="#ff9500">Orange</option></select></div>
+      <div class="row"><div class="row-title">Wallpaper</div><select id="wallSel"><option value="gg" selected>gg.png (blurred)</option><option value="dark">Dark gradient</option><option value="light">Light gradient</option><option value="none">None (solid)</option></select></div>
+      <label class="row switch-row"><div><div class="row-title">Animations</div><div class="row-sub">Page transitions, floating icons and hover effects.</div></div><input type="checkbox" id="animSw" checked></label>
     </div>
     <div class="group"><div class="group-title">Log &amp; UI</div>
       <div class="row"><div><div class="row-title">Pause log scrolling</div><div class="row-sub">Freeze the log view while work continues (progress still updates).</div></div><button id="logPauseBtn" class="pill-btn">Pause</button></div>

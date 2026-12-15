@@ -338,6 +338,38 @@ function startFlash() {
 }
 function stopFlash() { if (flashTimer) { clearInterval(flashTimer); flashTimer = null; } $('banner').classList.remove('warn-b'); }
 window.__confirmMode = 'twice';
+// ---- UI preferences (blur / glass / accent / wallpaper / animations) ----
+let uiPrefs = {};
+try { uiPrefs = JSON.parse(localStorage.getItem('anathema.ui.prefs') || '{}'); } catch {}
+function applyUiPrefs() {
+  const r = document.documentElement.style;
+  r.setProperty('--bg-blur', uiPrefs.blur || '28px');
+  const ga = parseFloat(uiPrefs.glassAlpha != null ? uiPrefs.glassAlpha : 0.52);
+  r.setProperty('--glass-alpha', String(ga));
+  r.setProperty('--glass-alpha-2', String(Math.max(0, ga - 0.1)));
+  r.setProperty('--accent', uiPrefs.accent || '#0a84ff');
+  document.body.classList.toggle('no-anim', uiPrefs.animations === false);
+  const wall = uiPrefs.wallpaper || 'gg';
+  document.body.classList.toggle('bg-dark', wall === 'dark');
+  document.body.classList.toggle('bg-light', wall === 'light');
+  document.body.classList.toggle('bg-none', wall === 'none');
+  const bg = document.getElementById('bg');
+  if (bg) bg.style.display = wall === 'gg' ? '' : 'none';
+  if ($('blurSel')) $('blurSel').value = uiPrefs.blur || '28px';
+  if ($('glassSel')) $('glassSel').value = String(uiPrefs.glassAlpha != null ? uiPrefs.glassAlpha : 0.52);
+  if ($('accentSel')) $('accentSel').value = uiPrefs.accent || '#0a84ff';
+  if ($('wallSel')) $('wallSel').value = wall;
+  if ($('animSw')) $('animSw').checked = uiPrefs.animations !== false;
+}
+function saveUiPrefs() {
+  try { localStorage.setItem('anathema.ui.prefs', JSON.stringify(uiPrefs)); } catch {}
+}
+$('blurSel').addEventListener('change', (e) => { uiPrefs.blur = e.target.value; applyUiPrefs(); saveUiPrefs(); });
+$('glassSel').addEventListener('change', (e) => { uiPrefs.glassAlpha = e.target.value; applyUiPrefs(); saveUiPrefs(); });
+$('accentSel').addEventListener('change', (e) => { uiPrefs.accent = e.target.value; applyUiPrefs(); saveUiPrefs(); });
+$('wallSel').addEventListener('change', (e) => { uiPrefs.wallpaper = e.target.value; applyUiPrefs(); saveUiPrefs(); });
+$('animSw').addEventListener('change', (e) => { uiPrefs.animations = e.target.checked; applyUiPrefs(); saveUiPrefs(); });
+applyUiPrefs();
 $('workdirLabel').textContent = WORKDIR;
 $('folderLabel').textContent = WORKDIR;
 window.api.workdir().then((d) => { WORKDIR = d; $('workdirLabel').textContent = d; $('folderLabel').textContent = d; });
