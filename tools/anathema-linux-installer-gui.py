@@ -550,6 +550,12 @@ class InstallerWindow(Adw.ApplicationWindow):
     # ---------- USB ----------
 
     def refresh_disks(self):
+        prev_name = None
+        try:
+            prev = self.selected_usb()
+            prev_name = prev['name'] if prev else None
+        except Exception:
+            pass
         while True:
             row = self.disk_list.get_row_at_index(0)
             if row is None:
@@ -569,13 +575,20 @@ class InstallerWindow(Adw.ApplicationWindow):
             row = Adw.ActionRow(title=f"USB drive ({d['name']})", subtitle=sub)
             row.add_prefix(Gtk.Image.new_from_icon_name('media-removable-symbolic'))
             self.disk_list.append(row)
-        # Auto-select the only usable USB.
+        # Auto-select: keep the user's previous choice if still present,
+        # else the only usable USB, else the first row.
         usable = [d for d in self.disks if not d['mounts']]
-        if len(usable) == 1:
-            self.disk_list.select_row(self.disk_list.get_row_at_index(self.disks.index(usable[0])))
-            self.log(f'USB auto-selected: {usable[0]["path"]} ({usable[0]["name"]})')
-        elif self.disks:
-            self.disk_list.select_row(self.disk_list.get_row_at_index(0))
+        chosen = None
+        if prev_name:
+            chosen = next((d for d in self.disks if d['name'] == prev_name), None)
+        if chosen is None and len(usable) == 1:
+            chosen = usable[0]
+        if chosen is None and self.disks:
+            chosen = self.disks[0]
+        if chosen is not None:
+            self.disk_list.select_row(self.disk_list.get_row_at_index(self.disks.index(chosen)))
+            if len(usable) == 1 and chosen is usable[0]:
+                self.log(f'USB auto-selected: {chosen["path"]} ({chosen["name"]})')
         self.update_selected_label()
 
     def update_selected_label(self):
@@ -1078,15 +1091,22 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.flow_stage = 'usb'
         self.refresh_disks()
         usable = [d for d in self.disks if not d['mounts']]
-        if len(usable) == 1:
-            self.log(f'USB found: {usable[0]["path"]} ({usable[0]["name"]}) — click the big button to confirm.')
-            self.toastm('USB found. Click the big button to confirm and continue.')
-        elif not usable:
-            self.toastm('Plug in a USB drive (16 GB+), then click the big button again.')
-            self.log('No USB found — plug one in, then click the big button again.')
+        d = self.selected_usb()
+        if d and not d['mounts']:
+            # A usable USB is already chosen (pre-selected by the user or
+            # auto-selected): ask for write confirmation automatically.
+            self.log(f'USB ready: {d["path"]} ({d["name"]}) — asking for flash confirmation…')
+            self.proceed_usb_confirm()
+            return
+        # Nothing usable chosen yet: re-enable Start so the user can pick
+        # a USB above and click Start again to continue.
+        self.set_busy(False)
+        if not usable:
+            self.toastm('Plug in a USB drive (16 GB+), then click Start again.')
+            self.log('No usable USB found — plug one in, then click Start again.')
         else:
-            self.toastm('Choose your USB above, then click the big button.')
-            self.log('Multiple USB drives — choose yours above, then click the big button.')
+            self.toastm('Choose your USB above, then click Start again.')
+            self.log('Multiple USB drives — choose yours above, then click Start again.')
 
     def proceed_usb_confirm(self):
         self.refresh_disks()
