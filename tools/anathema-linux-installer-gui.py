@@ -1148,7 +1148,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             return
         pkgs = sorted({pkgmap[mgr].get(t, t) for t in missing})
         if mgr == 'pacman':
-            inner = 'pacman -S --needed ' + ' '.join(pkgs)
+            inner = 'pacman -S --needed --noconfirm ' + ' '.join(pkgs)
         elif mgr == 'apt-get':
             inner = 'apt-get update && apt-get install -y ' + ' '.join(pkgs)
         else:
