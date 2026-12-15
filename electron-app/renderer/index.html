@@ -94,68 +94,59 @@
     <div class="seg" role="tablist">
       <button class="seg-btn active" data-settings-tab="settings">Settings</button>
       <button class="seg-btn" data-settings-tab="personalisation">Personalisation</button>
-      <button class="seg-btn" data-settings-tab="ui">UI Editing</button>
     </div>
 
     <div class="settings-panel" data-settings-panel="settings">
-    <div class="group"><div class="group-title">Build</div>
-      <div class="row"><div class="row-title">Extractor threads</div><select id="threadsSel"><option value="1">1</option><option value="2" selected>2</option><option value="8">8 (all cores)</option></select></div>
-      <div class="row"><div class="row-title">UDIF cache chunks (memory vs speed)</div><select id="cacheSel"><option value="4">4</option><option value="16" selected>16</option><option value="64">64</option></select></div>
-      <label class="row switch-row"><div><div class="row-title">Boot-files only (skip userland build)</div><div class="row-sub">Flashes the loader+kernel image only, no macOS userland build.</div></div><input type="checkbox" id="bootonlySw"></label>
-      <label class="row switch-row"><div><div class="row-title">Keep intermediates after build</div><div class="row-sub">Skips GUI cleanup of root27/payload/step-30 inputs (uses more disk).</div></div><input type="checkbox" id="keepSw"></label>
-    </div>
-    <div class="group"><div class="group-title">USB &amp; Flash</div>
-      <label class="row switch-row"><div><div class="row-title">Verify after write</div><div class="row-sub">Head/tail compare after flashing (recommended).</div></div><input type="checkbox" id="verifySw" checked></label>
-      <div class="row"><div><div class="row-title">Flash confirmation strictness</div><select id="confirmSel"><option value="twice" selected>Type twice</option><option value="once">Type once</option><option value="click">Click only</option></select></div>
-      <div class="row"><div><div class="row-title">Eject selected drive</div><div class="row-sub">Ejects the selected USB drive.</div></div><button id="ejectBtn" class="pill-btn">Eject</button></div>
-      <div class="row"><div><div class="row-title">Selected drive details</div><div class="row-sub" id="usbInfoLabel">—</div></div></div>
-    </div>
-    <div class="group"><div class="group-title">Files &amp; Storage</div>
-      <div class="row"><div><div class="row-title">Open working folder</div><div class="row-sub" id="folderLabel">~/linux-anathema</div></div><button id="openFolderBtn" class="pill-btn">Open</button></div>
-      <div class="row"><div><div class="row-title">Clean cache now</div><div class="row-sub">Deletes everything in the working folder except SharedSupport.dmg.</div></div><button id="cleanCacheBtn" class="pill-btn">Clean…</button></div>
-      <div class="row"><div><div class="row-title">Free space</div><div class="row-sub" id="storageLabel">—</div></div></div>
-    </div>
-    <div class="group"><div class="group-title">Sources &amp; Advanced</div>
-      <div class="row"><div class="row-title">Custom pkg URL (blank = default)</div></div>
-      <div class="row"><input id="pkgUrlInput" class="text-input" placeholder="https://swcdn.apple.com/.../InstallAssistant.pkg"></div>
-      <div class="row"><div class="row-title">Custom Anathema source tarball URL (blank = official)</div></div>
-      <div class="row"><input id="srcUrlInput" class="text-input" placeholder="https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz"></div>
-    </div>
-    <div class="group"><div class="group-title">Log</div>
-      <div class="row"><div><div class="row-title">Pause log scrolling</div><div class="row-sub">Freeze the log view while work continues (progress still updates).</div></div><button id="logPauseBtn" class="pill-btn">Pause</button></div>
-      <div class="row"><div><div class="row-title">Copy log</div><div class="row-sub">Copy the whole log to the clipboard.</div></div><button id="copyLogBtn" class="pill-btn">Copy</button></div>
-      <div class="row"><div><div class="row-title">Save log to file…</div><div class="row-sub">Save the log to a text file.</div></div><button id="saveLogBtn" class="pill-btn">Save…</button></div>
-      <label class="row switch-row"><div><div class="row-title">Verbose logs</div><div class="row-sub">Show every build command line. Off hides cargo/build noise.</div></div><input type="checkbox" id="verboseSw" checked></label>
-      <label class="row switch-row"><div><div class="row-title">Auto-close on success</div><div class="row-sub">Close the app after the Done popup is dismissed.</div></div><input type="checkbox" id="autocloseSw"></label>
-    </div>
+      <div class="group"><div class="group-title">Flashing</div>
+        <div class="row"><div><div class="row-title">Before flashing, I must…</div><div class="row-sub" id="usbInfoLabel">No drive selected</div></div><button id="ejectBtn" class="pill-btn">Eject</button></div>
+        <div class="row"><div class="row-title">Confirmation</div><select id="confirmSel"><option value="twice" selected>Type twice (safest)</option><option value="once">Type once</option><option value="click">Click only</option></select></div>
+        <label class="row switch-row"><div><div class="row-title">Verify after writing</div><div class="row-sub">Checks the USB right after flashing.</div></div><input type="checkbox" id="verifySw" checked></label>
+      </div>
+      <div class="group"><div class="group-title">Files</div>
+        <div class="row"><div><div class="row-title">Working folder</div><div class="row-sub" id="folderLabel">~/linux-anathema</div><div class="row-sub" id="storageLabel">—</div></div><button id="openFolderBtn" class="pill-btn">Open</button></div>
+        <div class="row"><div><div class="row-title">Clean cache</div><div class="row-sub">Deletes everything except SharedSupport.dmg.</div></div><button id="cleanCacheBtn" class="pill-btn">Clean…</button></div>
+      </div>
+      <div class="group"><div class="group-title">Logs</div>
+        <div class="row"><div class="row-title">Log</div><div class="btn-row" style="margin-top:0"><button id="logPauseBtn" class="pill-btn">Pause</button><button id="copyLogBtn" class="pill-btn">Copy</button><button id="saveLogBtn" class="pill-btn">Save…</button></div></div>
+        <label class="row switch-row"><div><div class="row-title">Verbose logs</div><div class="row-sub">Show every build command. Off hides the noise.</div></div><input type="checkbox" id="verboseSw" checked></label>
+        <label class="row switch-row"><div><div class="row-title">Close app when done</div><div class="row-sub">Quits automatically after a successful build.</div></div><input type="checkbox" id="autocloseSw"></label>
+      </div>
+      <details class="advanced">
+        <summary>Advanced — leave these alone unless you know why</summary>
+        <div class="row"><div class="row-title">Extractor threads</div><select id="threadsSel"><option value="1">1</option><option value="2" selected>2</option><option value="8">8 (all cores)</option></select></div>
+        <div class="row"><div class="row-title">UDIF cache chunks</div><select id="cacheSel"><option value="4">4</option><option value="16" selected>16</option><option value="64">64</option></select></div>
+        <label class="row switch-row"><div><div class="row-title">Boot-files only</div><div class="row-sub">Skip the macOS userland build.</div></div><input type="checkbox" id="bootonlySw"></label>
+        <label class="row switch-row"><div><div class="row-title">Keep intermediates</div><div class="row-sub">Uses more disk; skips cleanup.</div></div><input type="checkbox" id="keepSw"></label>
+        <div class="row"><div class="row-title">Custom pkg URL (blank = default)</div></div>
+        <div class="row"><input id="pkgUrlInput" class="text-input" placeholder="https://swcdn.apple.com/.../InstallAssistant.pkg"></div>
+        <div class="row"><div class="row-title">Custom source tarball URL (blank = official)</div></div>
+        <div class="row"><input id="srcUrlInput" class="text-input" placeholder="https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz"></div>
+      </details>
     </div>
 
     <div class="settings-panel hidden" data-settings-panel="personalisation">
-    <div class="group"><div class="group-title">Theme</div>
-      <div class="row"><div class="row-title">Wallpaper</div><select id="wallSel"><option value="gg" selected>gg.png (blurred)</option><option value="dark">Dark gradient</option><option value="light">Light gradient</option><option value="none">None (solid)</option></select></div>
-      <div class="row"><div class="row-title">Accent colour</div><select id="accentSel"><option value="#0a84ff" selected>Blue</option><option value="#bf5af2">Purple</option><option value="#30d158">Green</option><option value="#ff9500">Orange</option><option value="#ff375f">Pink</option></select></div>
-      <div class="row slider-row"><div><div class="row-title">Subtext darkness</div><div class="row-sub">How dark secondary/help text is. Drag right for much darker, readable subtext.</div></div><div class="slider-cell"><input type="range" id="uiSubtextRange" min="0" max="100" step="1"><span class="slider-val" id="uiSubtextVal"></span></div></div>
-      <label class="row switch-row"><div><div class="row-title">Animations</div><div class="row-sub">Page transitions, floating icons and hover effects.</div></div><input type="checkbox" id="animSw" checked></label>
-    </div>
-    <div class="group"><div class="group-title">Glass &amp; Blur</div>
-      <div class="row slider-row"><div><div class="row-title">Background blur</div><div class="row-sub">Blur behind this window (gg.png).</div></div><div class="slider-cell"><input type="range" id="uiBlurRange" min="0" max="60" step="1"><span class="slider-val" id="uiBlurVal"></span></div></div>
-      <div class="row slider-row"><div><div class="row-title">Liquid glass opacity</div><div class="row-sub">Lower = clearer glass, higher = frosted/solid card and buttons.</div></div><div class="slider-cell"><input type="range" id="uiGlassRange" min="10" max="98" step="1"><span class="slider-val" id="uiGlassVal"></span></div></div>
-      <div class="row slider-row"><div><div class="row-title">Glass blur</div><div class="row-sub">Backdrop blur inside the card/buttons.</div></div><div class="slider-cell"><input type="range" id="uiGlassBlurRange" min="0" max="50" step="1"><span class="slider-val" id="uiGlassBlurVal"></span></div></div>
-      <div class="row slider-row"><div><div class="row-title">Glass saturation</div><div class="row-sub">Colour richness of the glass backdrop blur.</div></div><div class="slider-cell"><input type="range" id="uiGlassSatRange" min="100" max="220" step="5"><span class="slider-val" id="uiGlassSatVal"></span></div></div>
-    </div>
-    </div>
-
-    <div class="settings-panel hidden" data-settings-panel="ui">
-    <div class="group"><div class="group-title">UI Editing — every visual knob</div>
-      <div class="row slider-row"><div><div class="row-title">Card corner radius</div></div><div class="slider-cell"><input type="range" id="uiRadiusRange" min="0" max="48" step="1"><span class="slider-val" id="uiRadiusVal"></span></div></div>
-      <div class="row slider-row"><div><div class="row-title">Button corner radius</div><div class="row-sub">Max = full pills.</div></div><div class="slider-cell"><input type="range" id="uiBtnRadiusRange" min="4" max="40" step="1"><span class="slider-val" id="uiBtnRadiusVal"></span></div></div>
-      <div class="row slider-row"><div><div class="row-title">Shadow strength</div></div><div class="slider-cell"><input type="range" id="uiShadowRange" min="0" max="60" step="1"><span class="slider-val" id="uiShadowVal"></span></div></div>
-      <div class="row slider-row"><div><div class="row-title">Background brightness</div></div><div class="slider-cell"><input type="range" id="uiBrightRange" min="50" max="130" step="1"><span class="slider-val" id="uiBrightVal"></span></div></div>
-      <div class="row slider-row"><div><div class="row-title">UI size</div><div class="row-sub">Scales the whole interface.</div></div><div class="slider-cell"><input type="range" id="uiFontRange" min="85" max="120" step="1"><span class="slider-val" id="uiFontVal"></span></div></div>
-      <div class="row slider-row"><div><div class="row-title">Group glass opacity</div><div class="row-sub">Inner panels/rows. Defaults to following the main glass slider.</div></div><div class="slider-cell"><input type="range" id="uiGroupRange" min="10" max="98" step="1"><span class="slider-val" id="uiGroupVal"></span></div></div>
-      <div class="row"><div><div class="row-title">Reset all UI customisation</div><div class="row-sub">Back to defaults: gg.png, 28px blur, balanced glass, blue accent.</div></div><button id="uiResetBtn" class="pill-btn">Reset…</button></div>
-    </div>
-    <p class="dim">Tip: background blur, liquid-glass opacity/blur/saturation and subtext darkness live in Personalisation. Shape, shadow, brightness and UI size live here. Everything saves instantly and is remembered on next launch.</p>
+      <div class="group"><div class="group-title">Appearance</div>
+        <div class="row"><div><div class="row-title">Light / Dark</div><div class="row-sub">Auto follows your system. Light uses gg.png, Dark uses ggd.png — both bundled. The wallpaper follows the mode and can't be picked separately.</div></div>
+          <div class="seg theme-seg"><button class="seg-btn" data-theme-mode="light">Light</button><button class="seg-btn" data-theme-mode="dark">Dark</button><button class="seg-btn active" data-theme-mode="auto">Auto</button></div></div>
+        <div class="row"><div class="row-title">Accent colour</div><select id="accentSel"><option value="#0a84ff" selected>Blue</option><option value="#bf5af2">Purple</option><option value="#30d158">Green</option><option value="#ff9500">Orange</option><option value="#ff375f">Pink</option></select></div>
+        <div class="row slider-row"><div><div class="row-title">Subtext darkness</div><div class="row-sub">Secondary/help text. Darker in Light mode, lighter in Dark mode.</div></div><div class="slider-cell"><input type="range" id="uiSubtextRange" min="0" max="100" step="1"><span class="slider-val" id="uiSubtextVal"></span></div></div>
+        <label class="row switch-row"><div><div class="row-title">Animations</div><div class="row-sub">Page transitions, floating icons and hover effects.</div></div><input type="checkbox" id="animSw" checked></label>
+      </div>
+      <div class="group"><div class="group-title">Glass &amp; Blur</div>
+        <div class="row slider-row"><div><div class="row-title">Background blur</div><div class="row-sub">Blur on gg.png / ggd.png behind the window.</div></div><div class="slider-cell"><input type="range" id="uiBlurRange" min="0" max="60" step="1"><span class="slider-val" id="uiBlurVal"></span></div></div>
+        <div class="row slider-row"><div><div class="row-title">Liquid glass opacity</div><div class="row-sub">Lower = clearer glass, higher = frosted card and buttons.</div></div><div class="slider-cell"><input type="range" id="uiGlassRange" min="10" max="98" step="1"><span class="slider-val" id="uiGlassVal"></span></div></div>
+        <div class="row slider-row"><div><div class="row-title">Glass blur</div><div class="row-sub">Backdrop blur inside the card and buttons.</div></div><div class="slider-cell"><input type="range" id="uiGlassBlurRange" min="0" max="50" step="1"><span class="slider-val" id="uiGlassBlurVal"></span></div></div>
+        <div class="row slider-row"><div><div class="row-title">Glass saturation</div><div class="row-sub">Colour richness through the glass.</div></div><div class="slider-cell"><input type="range" id="uiGlassSatRange" min="100" max="220" step="5"><span class="slider-val" id="uiGlassSatVal"></span></div></div>
+      </div>
+      <div class="group"><div class="group-title">Shape, Size &amp; Shadow</div>
+        <div class="row slider-row"><div><div class="row-title">Card corner radius</div></div><div class="slider-cell"><input type="range" id="uiRadiusRange" min="0" max="48" step="1"><span class="slider-val" id="uiRadiusVal"></span></div></div>
+        <div class="row slider-row"><div><div class="row-title">Button corner radius</div><div class="row-sub">Max = full pills.</div></div><div class="slider-cell"><input type="range" id="uiBtnRadiusRange" min="4" max="40" step="1"><span class="slider-val" id="uiBtnRadiusVal"></span></div></div>
+        <div class="row slider-row"><div><div class="row-title">Shadow strength</div></div><div class="slider-cell"><input type="range" id="uiShadowRange" min="0" max="60" step="1"><span class="slider-val" id="uiShadowVal"></span></div></div>
+        <div class="row slider-row"><div><div class="row-title">Background brightness</div></div><div class="slider-cell"><input type="range" id="uiBrightRange" min="50" max="130" step="1"><span class="slider-val" id="uiBrightVal"></span></div></div>
+        <div class="row slider-row"><div><div class="row-title">UI size</div><div class="row-sub">Scales the whole interface.</div></div><div class="slider-cell"><input type="range" id="uiFontRange" min="85" max="120" step="1"><span class="slider-val" id="uiFontVal"></span></div></div>
+        <div class="row slider-row"><div><div class="row-title">Inner panel opacity</div><div class="row-sub">Groups/rows inside the card.</div></div><div class="slider-cell"><input type="range" id="uiGroupRange" min="10" max="98" step="1"><span class="slider-val" id="uiGroupVal"></span></div></div>
+        <div class="row"><div><div class="row-title">Reset personalisation</div><div class="row-sub">Back to defaults. Real Settings are untouched.</div></div><button id="uiResetBtn" class="pill-btn">Reset…</button></div>
+      </div>
     </div>
 
     <div class="center-row"><button id="settingsClose" class="continue-btn">Close</button></div>

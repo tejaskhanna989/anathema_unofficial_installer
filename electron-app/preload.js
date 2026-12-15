@@ -16,4 +16,6 @@ contextBridge.exposeInMainWorld('api', {
   windowMaximize: () => ipcRenderer.send('win-max'),
   onLog: (cb) => ipcRenderer.on('log', (_e, msg) => cb(msg)),
   onProgress: (cb) => ipcRenderer.on('progress', (_e, p) => cb(p)),
+  systemDark: () => ipcRenderer.invoke('system-dark'),
+  onThemeUpdated: (cb) => ipcRenderer.on('theme-updated', (_e, dark) => cb(dark)),
 });

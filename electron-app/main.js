@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -479,6 +479,7 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer/index.html'));
 }
 
+nativeTheme.on('updated', () => { if (win) win.webContents.send('theme-updated', nativeTheme.shouldUseDarkColors); });
 app.whenReady().then(createWindow);
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
@@ -490,6 +491,7 @@ ipcMain.handle('list-disks', () => listDisks());
 ipcMain.handle('start-flow', (_e, cfg) => startFlow(cfg));
 ipcMain.handle('open-folder', () => { shell.openPath(WORKDIR); return true; });
 ipcMain.handle('workdir', () => WORKDIR);
+ipcMain.handle('system-dark', () => nativeTheme.shouldUseDarkColors);
 ipcMain.handle('has-dmg', () => fs.existsSync(path.join(WORKDIR, 'SharedSupport.dmg')));
 ipcMain.handle('select-files', async (_e, kind) => {
   const filters = kind === 'transfer'

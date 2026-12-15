@@ -338,14 +338,16 @@ function startFlash() {
 }
 function stopFlash() { if (flashTimer) { clearInterval(flashTimer); flashTimer = null; } $('banner').classList.remove('warn-b'); }
 window.__confirmMode = 'twice';
-// ---- UI preferences: Personalisation + UI Editing (all sliders, persisted) ----
-const UI_DEFAULTS = { blurPx: 28, glassPct: 52, glassBlurPx: 30, glassSatPct: 170, subtextDark: 62, cardRadiusPx: 28, btnRadiusPx: 40, shadowPct: 28, brightPct: 96, fontPct: 100, groupPct: null, accent: '#0a84ff', wallpaper: 'gg', animations: true };
+// ---- Personalisation prefs: theme (light/dark/auto), glass/blur sliders, persisted ----
+const UI_DEFAULTS = { blurPx: 28, glassPct: 52, glassBlurPx: 30, glassSatPct: 170, subtextDark: 62, cardRadiusPx: 28, btnRadiusPx: 40, shadowPct: 28, brightPct: 96, fontPct: 100, groupPct: null, accent: '#0a84ff', themeMode: 'auto', animations: true };
 let uiPrefs = { ...UI_DEFAULTS };
 try { const stored = JSON.parse(localStorage.getItem('anathema.ui.prefs') || '{}'); uiPrefs = { ...UI_DEFAULTS, ...stored }; } catch {}
 // migrate old select-based prefs (blur: "28px", glassAlpha: 0.52)
 if (uiPrefs.blur) { const n = parseInt(uiPrefs.blur, 10); if (!Number.isNaN(n)) uiPrefs.blurPx = n; delete uiPrefs.blur; }
 if (uiPrefs.glassAlpha != null) { uiPrefs.glassPct = Math.round(parseFloat(uiPrefs.glassAlpha) * 100); delete uiPrefs.glassAlpha; }
 
+let systemDark = false;
+function effectiveTheme(d) { return (d.themeMode === 'dark' || (d.themeMode === 'auto' && systemDark)) ? 'dark' : 'light'; }
 function subtextColor(darkPct) {
   // 0 -> pale grey #9a9aa2, 62 (default) -> #4f4f58, 100 -> near-black #26262c
   const v = Math.round(154 - (darkPct / 100) * 116);
@@ -367,17 +369,17 @@ function applyUiPrefs() {
   r.setProperty('--card-radius', d.cardRadiusPx + 'px');
   r.setProperty('--btn-radius', d.btnRadiusPx >= 40 ? '999px' : d.btnRadiusPx + 'px');
   r.setProperty('--shadow-alpha', String(d.shadowPct / 100));
-  r.setProperty('--subtext', subtextColor(d.subtextDark));
   document.body.style.zoom = String(d.fontPct / 100);
   document.body.classList.toggle('no-anim', d.animations === false);
-  const wall = d.wallpaper || 'gg';
-  document.body.classList.toggle('bg-dark', wall === 'dark');
-  document.body.classList.toggle('bg-light', wall === 'light');
-  document.body.classList.toggle('bg-none', wall === 'none');
+  const theme = effectiveTheme(d);
+  const darkMode = theme === 'dark';
+  document.body.classList.toggle('theme-dark', darkMode);
+  document.body.classList.toggle('theme-light', !darkMode);
+  if (darkMode) { const v = Math.min(238, Math.round(150 + d.subtextDark * 0.8)); r.setProperty('--subtext', `rgb(${v},${v},${v + 4})`); } else { r.setProperty('--subtext', subtextColor(d.subtextDark)); }
+  document.querySelectorAll('[data-theme-mode]').forEach((b) => b.classList.toggle('active', b.dataset.themeMode === (d.themeMode || 'auto')));
   const bg = document.getElementById('bg');
-  if (bg) bg.style.display = wall === 'gg' ? '' : 'none';
+  if (bg) { const want = darkMode ? '../assets/ggd.jpg' : '../assets/gg.jpg'; if (bg.dataset.theme !== theme) { bg.dataset.theme = theme; bg.src = want; } bg.style.display = ''; }
   if ($('accentSel')) $('accentSel').value = d.accent;
-  if ($('wallSel')) $('wallSel').value = wall;
   if ($('animSw')) $('animSw').checked = d.animations !== false;
   setSlider('uiBlurRange', d.blurPx); setVal('uiBlurVal', d.blurPx + 'px');
   setSlider('uiGlassRange', d.glassPct); setVal('uiGlassVal', d.glassPct + '%');
@@ -408,17 +410,22 @@ bindSlider('uiBrightRange', 'brightPct');
 bindSlider('uiFontRange', 'fontPct');
 bindSlider('uiGroupRange', 'groupPct');
 $('accentSel').addEventListener('change', (e) => { uiPrefs.accent = e.target.value; applyUiPrefs(); saveUiPrefs(); });
-$('wallSel').addEventListener('change', (e) => { uiPrefs.wallpaper = e.target.value; applyUiPrefs(); saveUiPrefs(); });
 $('animSw').addEventListener('change', (e) => { uiPrefs.animations = e.target.checked; applyUiPrefs(); saveUiPrefs(); });
+document.querySelectorAll('[data-theme-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => { uiPrefs.themeMode = btn.dataset.themeMode; applyUiPrefs(); saveUiPrefs(); });
+});
+if (window.api && window.api.systemDark) window.api.systemDark().then((dark) => { systemDark = !!dark; applyUiPrefs(); }).catch(() => {});
+if (window.api && window.api.onThemeUpdated) window.api.onThemeUpdated((dark) => { systemDark = !!dark; applyUiPrefs(); });
+try { const mq = window.matchMedia('(prefers-color-scheme: dark)'); const onMq = (e) => { systemDark = e.matches; applyUiPrefs(); }; if (mq.addEventListener) mq.addEventListener('change', onMq); } catch {}
 $('uiResetBtn').addEventListener('click', async () => {
-  const ok = await showModal({ title: 'Reset UI customisation?', text: 'Restore all Personalisation and UI Editing values to defaults (real Settings like build/flash options are untouched).', okLabel: 'Reset UI', cancelLabel: 'Cancel' });
+  const ok = await showModal({ title: 'Reset UI customisation?', text: 'Restore all Personalisation values to defaults (real Settings like build/flash options are untouched).', okLabel: 'Reset UI', cancelLabel: 'Cancel' });
   if (!ok) return;
   uiPrefs = { ...UI_DEFAULTS };
   try { localStorage.removeItem('anathema.ui.prefs'); } catch {}
   applyUiPrefs(); saveUiPrefs();
   appendLog('UI customisation reset to defaults.');
 });
-// settings tabs: Settings / Personalisation / UI Editing
+// settings tabs: Settings / Personalisation
 document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('[data-settings-tab]').forEach((b) => b.classList.toggle('active', b === btn));
