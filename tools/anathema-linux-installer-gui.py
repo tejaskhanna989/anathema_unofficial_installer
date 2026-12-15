@@ -1110,23 +1110,67 @@ class InstallerWindow(Adw.ApplicationWindow):
         work = wd / 'm27pipe'
         def work_fn():
             env = dict(os.environ)
-            env.update({'WORK': str(work), 'M27_DMG': str(dmg), 'KDK_DIR': str(work / 'kdk'), 'DEBDIR': str(work / 'deb')})
+            env.update({'WORK': str(work), 'M27_DMG': str(dmg), 'KDK_DIR': str(work / 'kdk'), 'DEBDIR': str(work / 'deb'), 'MIN_FREE_GB': '42'})
+            src = self.official_src()
+            # Ensure official sources (needed for m27aot + anathema-media in
+            # the AppImage, where REPO has no tools/m27/aot crate).
+            if not (src / 'Cargo.toml').exists():
+                try:
+                    import tarfile, urllib.request
+                    self.queue.put(('log', 'Downloading official Anathema sources into working folder…'))
+                    tarball = wd / 'anathema-main.tar.gz'
+                    tarball.parent.mkdir(parents=True, exist_ok=True)
+                    req = urllib.request.Request('https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz', headers={'User-Agent': 'Mozilla/5.0'})
+                    with urllib.request.urlopen(req) as r, open(tarball, 'wb') as f:
+                        while True:
+                            chunk = r.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                    extract_to = wd / 'src-extract'
+                    extract_to.mkdir(parents=True, exist_ok=True)
+                    with tarfile.open(tarball, 'r:gz') as tf:
+                        tf.extractall(extract_to, filter='data')
+                    extracted = extract_to / 'anathema-main'
+                    if extracted.exists():
+                        if src.exists():
+                            shutil.rmtree(src)
+                        extracted.rename(src)
+                    tarball.unlink(missing_ok=True)
+                except Exception as e:
+                    self.queue.put(('log', f'Official source fetch failed: {e}'))
+                    self.queue.put(('userland_done', 1))
+                    return
+            if (src / 'Cargo.toml').exists():
+                env['AOT_DIR'] = str(src / 'tools/m27/aot')
+                media = src / 'target/release/anathema-media'
+                if media.exists():
+                    env['ANATHEMA_MEDIA'] = str(media)
+                m27aot = src / 'target/release/m27aot'
+                # Built by the runtime step below; set after it finishes.
+            cargo = ['cargo', '+1.99.1']  # explicit toolchain: works in any cwd
             rt = work / 'prebuilt/rt'
             if not all((rt / f).exists() for f in ('aot_rt.c.o', 'aot_abi.c.o', 'aot_x86.s.o')):
                 self.queue.put(('log', 'Building m27aot runtime objects locally…'))
-                rc = self._stream_queue(['cargo', 'run', '--locked', '--release', '--manifest-path', 'tools/m27/aot/Cargo.toml', '--', '--build-rt', str(rt), '--sdkfree'], env=env)
+                manifest = str(src / 'tools/m27/aot/Cargo.toml') if (src / 'Cargo.toml').exists() else str(REPO / 'tools/m27/aot/Cargo.toml')
+                rc = self._stream_queue(cargo + ['run', '--locked', '--release', '--manifest-path', manifest, '--', '--build-rt', str(rt), '--sdkfree'], env=env, cwd=src if src.exists() else REPO)
                 if rc != 0:
                     self.queue.put(('userland_done', rc))
                     return
+            m27aot = src / 'target/release/m27aot'
+            if m27aot.exists():
+                env['M27AOT'] = str(m27aot)
             kernel = work / 'kdk/k_26C5056a/kdk_files/System/Library/Kernels/kernel'
             if not kernel.exists():
                 self.queue.put(('log', 'Fetching+extracting KDK 26C5056a locally…'))
-                rc = self._stream_queue(['cargo', 'run', '-q', '-p', 'anathema-setup', '--bin', 'anathema-linux-install', '--', '--help'], env=env)
-                # Real KDK prepare happens inside the pipeline wrapper below via anathema-media:
-                rc = self._stream_queue(['bash', '-lc', 'cargo build --locked --release -p anathema-media && M=target/release/anathema-media && dmg=$("$M" kdk fetch 26C5056a --out "$KDK_DIR") && "$M" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files"'], env=env)
+                bash_cmd = 'cargo +1.99.1 build --locked --release -p anathema-media && M=target/release/anathema-media && dmg=$("$M" kdk fetch 26C5056a --out "$KDK_DIR") && "$M" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files"'
+                rc = self._stream_queue(['bash', '-lc', bash_cmd], env=env, cwd=src if src.exists() else REPO)
                 if rc != 0:
                     self.queue.put(('userland_done', rc))
                     return
+                media = src / 'target/release/anathema-media'
+                if media.exists():
+                    env['ANATHEMA_MEDIA'] = str(media)
             self.queue.put(('log', 'Building 39 GB macOS userland locally (pipeline, intermediates are deleted as it goes)…'))
             rc = self._stream_queue(['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe'], env=env)
             self.queue.put(('userland_done', rc))
