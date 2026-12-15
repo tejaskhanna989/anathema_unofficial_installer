@@ -741,9 +741,26 @@ class InstallerWindow(Adw.ApplicationWindow):
     # ---------- 17-step automatic flow ----------
 
     def _stream_queue(self, cmd, env=None, cwd=None):
-        p = subprocess.Popen(cmd, cwd=str(cwd or REPO), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
-        for line in p.stdout:
-            self.queue.put(('log', line.rstrip('\n')))
+        # Read raw chunks and split on BOTH \n and \r: progress meters
+        # (e.g. m27src "[payload] x/y GB") update with \r and would
+        # otherwise sit buffered invisibly until a newline arrives.
+        p = subprocess.Popen(cmd, cwd=str(cwd or REPO), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+        buf = b''
+        fd = p.stdout.fileno()
+        while True:
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break
+            buf += chunk
+            while b'\n' in buf or b'\r' in buf:
+                i_n = buf.find(b'\n')
+                i_r = buf.find(b'\r')
+                i = i_r if i_n < 0 or (0 <= i_r < i_n) else i_n
+                line, buf = buf[:i], buf[i + 1:]
+                if line.strip():
+                    self.queue.put(('log', line.decode('utf-8', 'replace').rstrip()))
+        if buf.strip():
+            self.queue.put(('log', buf.decode('utf-8', 'replace').rstrip()))
         return p.wait()
 
     def ask_workdir(self):
@@ -1271,10 +1288,10 @@ class InstallerWindow(Adw.ApplicationWindow):
             if m27src_main.exists():
                 try:
                     ms = m27src_main.read_text()
-                    patched = ms.replace('mpsc::sync_channel::<Result<Vec<u8>>>(threads * 2)', 'mpsc::sync_channel::<Result<Vec<u8>>>(1)').replace('.unwrap_or(4).min(8)', '.unwrap_or(4).min(1)')
+                    patched = ms.replace('mpsc::sync_channel::<Result<Vec<u8>>>(threads * 2)', 'mpsc::sync_channel::<Result<Vec<u8>>>(1)').replace('.unwrap_or(4).min(8)', '.unwrap_or(4).min(2)').replace('.unwrap_or(4).min(1)', '.unwrap_or(4).min(2)')
                     if patched != ms:
                         m27src_main.write_text(patched)
-                        self.queue.put(('log', 'Extractor set to single-threaded streaming (low-memory) in working copy.'))
+                        self.queue.put(('log', 'Extractor set to 2-thread low-memory streaming (low-memory) in working copy.'))
                 except Exception as e:
                     self.queue.put(('log', f'Could not patch extractor threading: {e}'))
             pipe_cmd = ['bash', str(src_script), 'no-tahoe'] if src_script.exists() else ['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe']
