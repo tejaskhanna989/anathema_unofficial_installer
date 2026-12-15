@@ -107,6 +107,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.pending_flash = False
         self.pkg_path = None
         self.flow_stage = None  # trick-flow stage: usb | userland | flash | cleanup...
+        self._last_error = ''
         self.failed_stage = None
         self._folder_chosen = False
         self._dlg = None
@@ -1307,6 +1308,8 @@ class InstallerWindow(Adw.ApplicationWindow):
                         self.prog.set_fraction(frac)
                         self.prog.set_text(f'{frac * 100:.1f}%')
                     low = msg.lower()
+                    if 'error' in low or 'failed' in low or ('needs' in low and 'free' in low):
+                        self._last_error = msg.strip()
                     if any(k in low for k in ('ci run', 'downloading installer', 'not found', '404', 'installer already downloaded')):
                         self.github_row.set_subtitle(msg)
                 elif item[0] == 'github':
@@ -1345,7 +1348,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                         self.cleanup_leftover_cache()
                         self.ask_usb_stage()
                     else:
-                        self.flow_fail('loader', f'Building the loader failed (exit {item[1]}).')
+                        self.flow_fail('loader', f'Building the loader failed (exit {item[1]}). {getattr(self, "_last_error", "")}')
                 elif item[0] == 'userland_done':
                     if item[1] == 0:
                         self.flow_stage = 'flash'
@@ -1360,7 +1363,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                         else:
                             self.flow_fail('flash', 'No EFI loader found to flash with.')
                     else:
-                        self.flow_fail('userland', f'Building the userland failed (exit {item[1]}). See the log for the exact step.')
+                        self.flow_fail('userland', f'Building the userland failed (exit {item[1]}). {getattr(self, "_last_error", "See the log above.")}')
                 elif item[0] == 'qemu_done':
                     keep = getattr(self, '_trick_image', None)
                     if keep and Path(keep).exists():
@@ -1420,7 +1423,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                         self.toastm('Failed. See the log above.')
                         self.log('Failed — common causes: no internet for KDK download, USB mounted/not selected, or missing sudo for a real write.')
                         if getattr(self, 'flow_stage', None):
-                            self.flow_fail('flash', f'Flashing failed (exit {rc}).')
+                            self.flow_fail('flash', f'Flashing failed (exit {rc}). {getattr(self, "_last_error", "")}')
         except queue.Empty:
             pass
         return True
