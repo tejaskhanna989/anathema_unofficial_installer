@@ -217,6 +217,9 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.disk_list.add_css_class('boxed-list')
         self.disk_list.connect('row-selected', lambda *_: self.update_selected_label())
         g.add(self.disk_list)
+        self.image_only_row = Adw.SwitchRow(title='Make image only — don’t flash', subtitle='Builds ~/linux-anathema/anathema-usb-installer.img and stops. Transfer that file to the other PC to flash there.')
+        self.image_only_row.set_active(False)
+        g.add(self.image_only_row)
         left.append(g)
         self.selected_label = Gtk.Label(label='No drive selected', halign=Gtk.Align.START, xalign=0)
         self.selected_label.add_css_class('dim-label')
@@ -768,8 +771,27 @@ class InstallerWindow(Adw.ApplicationWindow):
                 self.queue.put(('toast', f'Could not build EFI loader: {e}'))
         threading.Thread(target=work, daemon=True).start()
 
-    def flash_with_efi(self, efi, skip_confirm=False, container_override=None):
+    def flash_with_efi(self, efi, skip_confirm=False, container_override=None, make_image_only=False):
         if self.proc:
+            return
+        if make_image_only:
+            self._image_only_active = True
+            cli = self.downloaded_cli()
+            exe = [cli] if cli else ['cargo', 'run', '-q', '-p', 'anathema-setup', '--bin', 'anathema-linux-install', '--']
+            self.cache_dir().mkdir(parents=True, exist_ok=True)
+            image = str(self.cache_dir() / 'anathema-usb-installer.img')
+            build = exe + ['--efi', efi, '--out', image, '--cache', str(self.cache_dir()), '--setup-boot', '--mode', 'gpt']
+            container = container_override or self.downloaded_container()
+            if container:
+                build += ['--apfs', str(container)]
+                self.log(f'Including downloaded macOS userspace container: {container}')
+            self.logbuf.set_text('')
+            self.log('Image-only mode — building image file, no USB write:')
+            self.log('> ' + ' '.join(shlex_quote(x) for x in build))
+            self.prog.set_fraction(0.85)
+            self.prog.set_text('85.0% — building image file…')
+            self.set_busy(True)
+            threading.Thread(target=self.run_all, args=(build, None, image), daemon=True).start()
             return
         self.refresh_disks()
         d = self.selected_usb()
@@ -1189,6 +1211,10 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def ask_usb_stage(self):
         self.flow_stage = 'usb'
+        if getattr(self, 'image_only_row', None) is not None and self.image_only_row.get_active():
+            self.log('Image-only mode: skipping USB selection/flash — building image file only.')
+            self.storage_check_and_build()
+            return
         self.refresh_disks()
         usable = [d for d in self.disks if not d['mounts']]
         d = self.selected_usb()
@@ -1300,7 +1326,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             efi = self.local_efi() or self.downloaded_efi()
             if efi:
                 self.log('Boot-files only mode: skipping userland build, flashing loader image.')
-                self.flash_with_efi(str(efi), skip_confirm=True, container_override=None)
+                self.flash_with_efi(str(efi), skip_confirm=True, container_override=None, make_image_only=(getattr(self, 'image_only_row', None) is not None and self.image_only_row.get_active()))
                 return
         # Transfer mode: flash a file built on a powerful PC instead of building here.
         if getattr(self, 'transfer_row', None) is not None and self.transfer_row.get_active():
@@ -1585,7 +1611,7 @@ class InstallerWindow(Adw.ApplicationWindow):
     def run_all(self, build, write, image):
         try:
             rc = self.run_one(build)
-            if rc == 0:
+            if rc == 0 and write:
                 self.queue.put(('log', '--- Image ready. Flashing USB ---'))
                 rc = self.run_one(write)
             self.queue.put(('done', rc, image))
@@ -1936,7 +1962,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                             container = cand
                             break
                         if efi:
-                            self.flash_with_efi(str(efi), skip_confirm=True, container_override=(str(container) if container else None))
+                            self.flash_with_efi(str(efi), skip_confirm=True, container_override=(str(container) if container else None), make_image_only=(getattr(self, 'image_only_row', None) is not None and self.image_only_row.get_active()))
                         else:
                             self.flow_fail('flash', 'No EFI loader found to flash with.')
                     else:
@@ -1952,7 +1978,12 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.flow_stage = None
                     self.prog.set_fraction(1.0)
                     self.prog.set_text('Done')
-                    self.show_result_popup(True, 'You are done — USB installer is ready.\n\nNote: the QEMU check is only a sanity check in a VM; it does not prove it will boot on a real PC. Test-boot on the target PC.\nSafely eject the USB and boot from it (UEFI, Secure Boot off).')
+                    if getattr(self, '_image_only_active', False):
+                        _msg = f'Image ready: {keep}\n\nCopy this .img file to the other PC and flash it there with Transfer mode.'
+                        self._image_only_active = False
+                    else:
+                        _msg = 'You are done — USB installer is ready.\nSafely eject the USB and boot from it (UEFI, Secure Boot off).'
+                    self.show_result_popup(True, _msg + '\n\nNote: the QEMU check is only a sanity check in a VM; it does not prove it will boot on a real PC. Test-boot on the target PC.')
                 elif item[0] == 'tools_installed':
                     if item[1] == 0:
                         self.log('Tools installed — continuing build…')
@@ -2011,7 +2042,10 @@ class InstallerWindow(Adw.ApplicationWindow):
                     if rc == 0:
                         self.prog.set_fraction(1.0)
                         self.prog.set_text('Done — USB installer is ready')
-                        self.toastm('Done. Safely eject the USB and boot from it (UEFI, Secure Boot off).')
+                        if getattr(self, '_image_only_active', False):
+                            self.toastm('Image ready — copy it to the other PC to flash there.')
+                        else:
+                            self.toastm('Done. Safely eject the USB and boot from it (UEFI, Secure Boot off).')
                         self.log(f'Done. Image: {image}')
                         if getattr(self, 'flow_stage', None) == 'flash':
                             self._trick_image = image
