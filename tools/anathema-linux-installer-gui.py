@@ -217,7 +217,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.disk_list.add_css_class('boxed-list')
         self.disk_list.connect('row-selected', lambda *_: self.update_selected_label())
         g.add(self.disk_list)
-        self.image_only_row = Adw.SwitchRow(title='Make image only — don’t flash', subtitle='Builds ~/linux-anathema/anathema-usb-installer.img and stops. Transfer that file to the other PC to flash there.')
+        self.image_only_row = Adw.SwitchRow(title='Make image only — don’t flash', subtitle='Builds ~/linux-anathema/anathema-usb-flash-ready.img and stops. Transfer that file to the other PC to flash there.')
         self.image_only_row.set_active(False)
         g.add(self.image_only_row)
         left.append(g)
@@ -779,7 +779,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             cli = self.downloaded_cli()
             exe = [cli] if cli else ['cargo', 'run', '-q', '-p', 'anathema-setup', '--bin', 'anathema-linux-install', '--']
             self.cache_dir().mkdir(parents=True, exist_ok=True)
-            image = str(self.cache_dir() / 'anathema-usb-installer.img')
+            image = str(self.cache_dir() / 'anathema-usb-flash-ready.img')
             build = exe + ['--efi', efi, '--out', image, '--cache', str(self.cache_dir()), '--setup-boot', '--mode', 'gpt']
             container = container_override or self.downloaded_container()
             if container:
