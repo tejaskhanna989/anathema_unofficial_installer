@@ -104,6 +104,7 @@
       </div>
       <div class="group"><div class="group-title">Build size</div>
         <label class="row switch-row"><div><div class="row-title">Slim profile — skip heavy apps</div><div class="row-sub">Removes Music, TV, Podcasts, Books, Photos, Maps, Freeform, Weather, Journal, News, Stocks, VoiceMemos, Home and FindMy before building. Core macOS, Finder and System Settings stay whole. Much faster build, smaller USB.</div></div><input type="checkbox" id="slimSw" checked></label>
+        <label class="row switch-row"><div><div class="row-title">Low Storage Mode — finish on ~55 GB</div><div class="row-sub">Stages cryptexes, AOT outputs and payload on your mounted USB, streams the root tar instead of writing a 27 GB file, and cleans regenerable junk. The USB is only wiped at flash time. Needs the USB mounted during the build.</div></div><input type="checkbox" id="lowDiskSw" checked></label>
       </div>
       <div class="group"><div class="group-title">Files</div>
         <div class="row"><div><div class="row-title">Working folder</div><div class="row-sub" id="folderLabel">~/linux-anathema</div><div class="row-sub" id="storageLabel">—</div></div><button id="openFolderBtn" class="pill-btn">Open</button></div>

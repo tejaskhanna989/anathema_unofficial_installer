@@ -194,6 +194,35 @@ async function buildLoader(cfg) {
   return efi;
 }
 
+function cleanupTightDisk(work) {
+  let freed = 0;
+  const rmOne = (fp) => { try { if (fs.existsSync(fp)) { const st = fs.statSync(fp); if (st.isFile()) freed += st.size; fs.rmSync(fp, { recursive: true, force: true }); log(`Low-disk cleanup: removed ${fp}`); } } catch {} };
+  rmOne(path.join(work, 'exports.tmp'));
+  rmOne(path.join(work, 'payload.tar.tmp'));
+  try { for (const f of fs.readdirSync(work)) if (f.endsWith('.part') || f.endsWith('.pkg')) rmOne(path.join(work, f)); } catch {}
+  if (freed) log(`Low-disk cleanup freed ~${human(freed)}.`);
+}
+
+function setupUsbStaging(work, cfg) {
+  if (!cfg.lowDisk || !cfg.usb) { log('Low-disk staging: no USB selected — staging skipped.'); return null; }
+  const disks = listDisks();
+  const usb = disks.find((d) => d.name === cfg.usb.name);
+  if (!usb || !usb.mounts.length) { log('Low-disk staging: selected USB is not mounted — staging skipped (mount it first for low-disk mode).'); return null; }
+  const stageRoot = path.join(usb.mounts[0], 'anathema-staging');
+  try {
+    for (const sub of ['cryptexes', 'aot', 'payload']) fs.mkdirSync(path.join(stageRoot, sub), { recursive: true });
+    const cryLink = path.join(work, 'root27', 'System', 'Volumes', 'Preboot', 'Cryptexes');
+    fs.mkdirSync(path.dirname(cryLink), { recursive: true });
+    if (!fs.existsSync(cryLink)) fs.symlinkSync(path.join(stageRoot, 'cryptexes'), cryLink, 'dir');
+    const aotLink = path.join(work, 'aot');
+    if (!fs.existsSync(aotLink)) fs.symlinkSync(path.join(stageRoot, 'aot'), aotLink, 'dir');
+    const payLink = path.join(work, 'payload');
+    if (!fs.existsSync(payLink)) fs.symlinkSync(path.join(stageRoot, 'payload'), payLink, 'dir');
+    log(`Low-disk staging on ${stageRoot}: cryptexes, AOT outputs and payload are staged on the USB (wiped when it is flashed).`);
+    return stageRoot;
+  } catch (e) { log(`Low-disk staging setup failed (${e.message}) — continuing without staging.`); return null; }
+}
+
 function patchWorkingCopy(src, cfg) {
   // 20-exports: in no-tahoe mode the Tahoe stand-in dirs do not exist; find fails under pipefail. Always patch.
   const expSh = path.join(src, 'tools/m27/r273/pipeline/20-exports-portable.sh');
@@ -241,6 +270,36 @@ function patchWorkingCopy(src, cfg) {
         if (patched !== t) { fs.writeFileSync(targetsPath, patched); log(`Slim profile: removed ${HEAVY.length} heavy apps from AOT targets in working copy (core macOS, Finder and System Settings stay).`); }
       }
     } catch (e) { log(`Could not apply slim AOT filter: ${e.message}`); }
+  }
+  if (cfg.lowDisk) {
+    // Low Storage Mode: stream the root tar at install time (no 27 GB inst.img file), delete payload.tar after step 50.
+    try {
+      const rootSh = path.join(src, 'tools/m27/r273/pipeline/30-root-portable.sh');
+      if (fs.existsSync(rootSh)) {
+        let t = fs.readFileSync(rootSh, 'utf8');
+        const patched = t
+          .replace('ship main build_root.py "$NAME.inst.img" 1', 'log "root: main streamed at 81 (low-disk mode)"')
+          .replace('cp "$WORK/build.log" "$WORK/build_root.log"', ': > "$WORK/build_root.log"');
+        if (patched !== t) { fs.writeFileSync(rootSh, patched); log('Low-disk mode: root tar will be streamed at install (no inst.img file).'); }
+      }
+      const inst81 = path.join(src, 'tools/m27/r273/pipeline/81-install-host.sh');
+      if (fs.existsSync(inst81)) {
+        let t = fs.readFileSync(inst81, 'utf8');
+        const patched = t.replace(
+          'dd if="$DEBDIR/$NAME.inst.img" bs=1M skip=1 ${MAIN_MB:+count="$MAIN_MB"} status=none | "$AM" m27-untar - --out "$TREE" --meta "$META" || [ "${PIPESTATUS[0]}:${PIPESTATUS[1]}" = 141:0 ]',
+          '(cd "$M27T" && SRC_ROOT="$WORK/root27" M27_DATA="$WORK" M27_NODIAG=1 PATH="$P/portable/bin:$PATH" python3 build_root.py) | "$AM" m27-untar - --out "$TREE" --meta "$META"');
+        if (patched !== t) { fs.writeFileSync(inst81, patched); log('Low-disk mode: step 81 streams the root tar (no inst.img file).'); }
+      }
+      const minSh2 = path.join(src, 'tools/m27/r273/pipeline/min50gb.sh');
+      if (fs.existsSync(minSh2)) {
+        let t = fs.readFileSync(minSh2, 'utf8');
+        const anchor50 = 'echo "=== 50-payload-portable"; ./50-payload-portable.sh';
+        if (t.includes(anchor50) && !t.includes('low-disk mode')) {
+          const patched = t.replace(anchor50, anchor50 + '\nrm -f "$WORK/payload.tar"  # low-disk mode: tar is regenerable, 81 uses the payload dir');
+          fs.writeFileSync(minSh2, patched); log('Low-disk mode: payload.tar deleted right after step 50 in working copy.');
+        }
+      }
+    } catch (e) { log(`Could not apply low-disk patches: ${e.message}`); }
   }
   if (!cfg.lowmem) return;
   const mainRs = path.join(src, 'tools/m27/r273/pipeline/portable/m27src/src/main.rs');
@@ -319,6 +378,7 @@ async function flashImage(cfg, imagePath, isPrebuilt) {
   const write = [...exe, '--image', imagePath, '--device', usb.path, '--yes-i-know', usb.name];
   if (cfg.dryRun) write.push('--dry-run');
   if (!cfg.verify) write.push('--no-verify');
+  if (!cfg.dryRun) { try { const u = await unmountDisk(usb.path); for (const l of u.lines || []) log(l); } catch {} }
   const finalCmd = (!cfg.dryRun && process.getuid && process.getuid() !== 0 && which('pkexec')) ? ['pkexec', ...write] : write;
   if (!cfg.dryRun) log('Writing USB via pkexec (administrator prompt may appear).');
   log('> ' + finalCmd.join(' '));
@@ -420,7 +480,7 @@ async function startFlow(cfg) {
     const src = await ensureOfficialSrc(cfg);
     const work = path.join(WORKDIR, 'm27pipe');
     const kdkDir = path.join(work, 'kdk');
-    const env = { ...process.env, WORK: work, M27_DMG: workDmg, KDK_DIR: kdkDir, DEBDIR: path.join(work, 'deb'), MIN_FREE_GB: '40', SLIM_PROFILE: cfg.slim ? '1' : '0', SKIP_PREFLIGHT: cfg.skipPreflight ? '1' : '0', RUSTUP_TOOLCHAIN: '1.99.1', AOT_DIR: path.join(src, 'tools/m27/aot') };
+    const env = { ...process.env, WORK: work, M27_DMG: workDmg, KDK_DIR: kdkDir, DEBDIR: path.join(work, 'deb'), MIN_FREE_GB: cfg.lowDisk ? '24' : '50', SLIM_PROFILE: cfg.slim ? '1' : '0', SKIP_PREFLIGHT: cfg.skipPreflight ? '1' : '0', RUSTUP_TOOLCHAIN: '1.99.1', AOT_DIR: path.join(src, 'tools/m27/aot') };
     const rtDir = path.join(work, 'prebuilt/rt');
     if (!['aot_rt.c.o', 'aot_abi.c.o', 'aot_x86.s.o', 'aot_cxx.cpp.o'].every((f) => fs.existsSync(path.join(rtDir, f)))) {
       let rtEnv = env;
@@ -464,6 +524,7 @@ async function startFlow(cfg) {
       await run('cargo', ['+1.99.1', 'generate-lockfile', '--manifest-path', m27srcManifest], { cwd: src, env });
     }
     patchWorkingCopy(src, cfg);
+    if (cfg.lowDisk) { cleanupTightDisk(work); setupUsbStaging(work, cfg); }
 
     // Pipeline from official source tree (wrapper copied in; bundled copy cannot resolve crates/ paths)
     let srcScript = path.join(src, 'tools/m27/r273/pipeline/min50gb.sh');
