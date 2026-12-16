@@ -60,6 +60,23 @@ else
     echo "=== (skipping 10-tahoe-portable: no-tahoe mode)"
 fi
 
+# slim profile (installer): remove heavyweight apps before exports/root/aot when SLIM_PROFILE=1
+if [ "${SLIM_PROFILE:-0}" = 1 ]; then
+rm -rf "$WORK/root27/System/Applications/Music.app"
+rm -rf "$WORK/root27/System/Applications/TV.app"
+rm -rf "$WORK/root27/System/Applications/Podcasts.app"
+rm -rf "$WORK/root27/System/Applications/Books.app"
+rm -rf "$WORK/root27/System/Applications/Photos.app"
+rm -rf "$WORK/root27/System/Applications/Maps.app"
+rm -rf "$WORK/root27/System/Applications/Freeform.app"
+rm -rf "$WORK/root27/System/Applications/Weather.app"
+rm -rf "$WORK/root27/System/Applications/Journal.app"
+rm -rf "$WORK/root27/System/Applications/News.app"
+rm -rf "$WORK/root27/System/Applications/Stocks.app"
+rm -rf "$WORK/root27/System/Applications/VoiceMemos.app"
+rm -rf "$WORK/root27/System/Applications/Home.app"
+rm -rf "$WORK/root27/System/Applications/FindMy.app"
+fi
 echo "=== 20-exports-portable"; ./20-exports-portable.sh
 echo "=== 30-root-portable"; ./30-root-portable.sh
 echo "=== 40-aot-portable"; ./40-aot-portable.sh

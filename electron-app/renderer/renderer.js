@@ -184,6 +184,7 @@ function collectCfg() {
     autoinstall: $('autoinstallSw').checked,
     skipPreflight: $('preflightSw').checked,
     bootOnly: $('bootonlySw').checked,
+    slim: $('slimSw').checked,
     keepIntermediates: $('keepSw').checked,
     threadsCap: Number($('threadsSel').value),
     cacheChunks: Number($('cacheSel').value),

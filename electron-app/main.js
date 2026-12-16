@@ -230,6 +230,18 @@ function patchWorkingCopy(src, cfg) {
       }
     }
   } catch (e) { log(`Could not retarget 26C62 constants: ${e.message}`); }
+  if (cfg.slim) {
+    // Slim profile: drop heavyweight apps from AOT targets (min50gb.sh deletes them from root27 after step 05 when SLIM_PROFILE=1).
+    const HEAVY = ['Music', 'TV', 'Podcasts', 'Books', 'Photos', 'Maps', 'Freeform', 'Weather', 'Journal', 'News', 'Stocks', 'VoiceMemos', 'Home', 'FindMy'];
+    try {
+      const targetsPath = path.join(src, 'tools/m27/r273/pipeline/aot_targets.txt');
+      if (fs.existsSync(targetsPath)) {
+        const t = fs.readFileSync(targetsPath, 'utf8');
+        const patched = t.split('\n').filter((l) => !HEAVY.some((a) => l.includes(`/Applications/${a}.app/`))).join('\n');
+        if (patched !== t) { fs.writeFileSync(targetsPath, patched); log(`Slim profile: removed ${HEAVY.length} heavy apps from AOT targets in working copy (core macOS, Finder and System Settings stay).`); }
+      }
+    } catch (e) { log(`Could not apply slim AOT filter: ${e.message}`); }
+  }
   if (!cfg.lowmem) return;
   const mainRs = path.join(src, 'tools/m27/r273/pipeline/portable/m27src/src/main.rs');
   if (fs.existsSync(mainRs)) {
@@ -408,7 +420,7 @@ async function startFlow(cfg) {
     const src = await ensureOfficialSrc(cfg);
     const work = path.join(WORKDIR, 'm27pipe');
     const kdkDir = path.join(work, 'kdk');
-    const env = { ...process.env, WORK: work, M27_DMG: workDmg, KDK_DIR: kdkDir, DEBDIR: path.join(work, 'deb'), MIN_FREE_GB: '40', SKIP_PREFLIGHT: cfg.skipPreflight ? '1' : '0', RUSTUP_TOOLCHAIN: '1.99.1', AOT_DIR: path.join(src, 'tools/m27/aot') };
+    const env = { ...process.env, WORK: work, M27_DMG: workDmg, KDK_DIR: kdkDir, DEBDIR: path.join(work, 'deb'), MIN_FREE_GB: '40', SLIM_PROFILE: cfg.slim ? '1' : '0', SKIP_PREFLIGHT: cfg.skipPreflight ? '1' : '0', RUSTUP_TOOLCHAIN: '1.99.1', AOT_DIR: path.join(src, 'tools/m27/aot') };
     const rtDir = path.join(work, 'prebuilt/rt');
     if (!['aot_rt.c.o', 'aot_abi.c.o', 'aot_x86.s.o', 'aot_cxx.cpp.o'].every((f) => fs.existsSync(path.join(rtDir, f)))) {
       let rtEnv = env;
