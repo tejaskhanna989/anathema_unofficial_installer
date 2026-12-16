@@ -280,8 +280,16 @@ function applyModeVisibility() {
   const row = $('bootonlyRow');
   if (row) row.style.display = ($('modeSetup') && $('modeSetup').checked) ? 'none' : '';
 }
-$('modePreinstalled').addEventListener('change', () => { selectedMode = 'preinstalled'; applyModeVisibility(); });
-$('modeSetup').addEventListener('change', () => { selectedMode = 'setup'; applyModeVisibility(); });
+function selectMode(mode) {
+  selectedMode = mode;
+  const pre = $('modePreinstalled');
+  const setup = $('modeSetup');
+  if (pre) pre.checked = (mode === 'preinstalled');
+  if (setup) setup.checked = (mode === 'setup');
+  applyModeVisibility();
+}
+$('modePreinstalled').addEventListener('change', () => selectMode('preinstalled'));
+$('modeSetup').addEventListener('change', () => selectMode('setup'));
 applyModeVisibility();
 $('refreshBtn').addEventListener('click', refreshDisks);
 $('unmountBtn').addEventListener('click', async () => {
