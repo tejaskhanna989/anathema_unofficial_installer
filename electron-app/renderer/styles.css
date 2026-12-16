@@ -180,3 +180,8 @@ details.advanced { border-radius: var(--panel-radius); border-color: rgba(60,60,
 .seg { border-color: rgba(60,60,70,var(--border-alpha)); }
 body.theme-dark .group, body.theme-dark details.advanced { border-color: rgba(255,255,255,var(--border-alpha)); }
 body.theme-dark .seg { border-color: rgba(255,255,255,var(--border-alpha)); }
+
+/* modal text wrapping (long pkg URLs) + image-only USB dimming */
+#modalText { white-space: pre-line; overflow-wrap: anywhere; }
+.modal-card { max-height: calc(100vh - 80px); overflow-y: auto; }
+.usb-dim { opacity: 0.45; pointer-events: none; }
