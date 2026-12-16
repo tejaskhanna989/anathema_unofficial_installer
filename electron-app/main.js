@@ -6,7 +6,7 @@ const os = require('os');
 
 const WORKDIR = path.join(os.homedir(), 'linux-anathema');
 const OLD_CACHE = path.join(os.homedir(), '.cache', 'anathema');
-const PKG_URL = 'https://swcdn.apple.com/content/downloads/38/37/142-68308-A_7S445YKLWQ/6d14zqq0ilxw3in70mvses07vx2ophpg1r/InstallAssistant.pkg';
+const PKG_URL = 'https://swcdn.apple.com/content/downloads/14/21/142-81311-A_95T7MUXHJI/cs1e1tighchvfvkr9nds7jeljkl08cf1e5/InstallAssistant.pkg';
 const SRC_TAR_DEFAULT = 'https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz';
 const MIN_FREE_GB = 40;
 

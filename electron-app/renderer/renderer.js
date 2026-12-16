@@ -211,7 +211,7 @@ async function cardNext() {
     }
     const hasDmg = pkgPath ? true : await window.api.hasDmg().catch(() => false);
     if (!pkgPath && !hasDmg) {
-      const ok = await askPermission('Fetch macOS 27 installer?', `Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n${$('pkgUrlInput').value.trim() || 'https://swcdn.apple.com/content/downloads/38/37/142-68308-A_7S445YKLWQ/6d14zqq0ilxw3in70mvses07vx2ophpg1r/InstallAssistant.pkg'}`, 'Allow');
+      const ok = await askPermission('Fetch macOS 27 installer?', `Allow downloading the Apple InstallAssistant.pkg (~19 GB) to the working folder?\n\n${$('pkgUrlInput').value.trim() || 'https://swcdn.apple.com/content/downloads/14/21/142-81311-A_95T7MUXHJI/cs1e1tighchvfvkr9nds7jeljkl08cf1e5/InstallAssistant.pkg'}`, 'Allow');
       if (!ok) return;
     }
     showPage(3);
