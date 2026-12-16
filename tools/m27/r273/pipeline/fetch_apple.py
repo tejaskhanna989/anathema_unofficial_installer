@@ -26,7 +26,7 @@ import xar_member  # noqa: E402
 CAT = 'https://swscan.apple.com/content/catalogs/others/index-{}-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-' \
       '10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog.gz'
 CATALOGS = {'public': CAT.format('27-26'), 'beta': CAT.format('27beta-27-26')}
-KNOWN = {'25G342': ['public'], '26C5056a': ['beta', 'public']}
+KNOWN = {'25G342': ['public'], '26C5056a': ['beta', 'public'], '26C62': ['public', 'beta']}
 
 
 def curl(url, *extra):

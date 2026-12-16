@@ -203,6 +203,30 @@ function patchWorkingCopy(src, cfg) {
       if (patched0 !== t0) { fs.writeFileSync(expSh, patched0); log('Patched 20-exports for no-tahoe mode in working copy.'); }
     } catch (e) { log(`Could not patch 20-exports: ${e.message}`); }
   }
+  // 26C62 retarget: KDK pin (build/url/size/sha + kernel UUID/SHA) and pipeline build constants in the working copy.
+  // (gen_cache dyld-cache patch offsets and xboot kernel patches are 26C5056a-specific upstream re-ports; not touched here.)
+  try {
+    const pinRs = path.join(src, 'crates/anathema-media/src/kdk/pin.rs');
+    if (fs.existsSync(pinRs)) {
+      let t = fs.readFileSync(pinRs, 'utf8');
+      const patchedPin = t
+        .replace('build: "26C5056a"', 'build: "26C62"')
+        .replace(/releases\/download\/26C5056a\/Kernel_Debug_Kit_27\.3_build_26C5056a\.dmg/, 'releases/download/26C62/Kernel_Debug_Kit_27.3_build_26C62.dmg')
+        .replace('size: 1_258_924_518', 'size: 1_258_780_423')
+        .replace('sha256: "4eabf294cc8f69b881a9d8292b5fbf2ac28765bae48db9a2a9591b077f7d07c7"', 'sha256: "2fda81285751521b44544601e353777f8c1765ee3c37d7d45651efa0e92aef86"')
+        .replace(/pub const KERNEL_UUID: \[u8; 16\] = \[[^\]]*\];/, 'pub const KERNEL_UUID: [u8; 16] = [0xA1, 0xAA, 0x6C, 0x15, 0x51, 0x37, 0x35, 0x6B, 0x87, 0x95, 0x9A, 0x13, 0x5D, 0x3E, 0x8A, 0x0A];')
+        .replace('pub const KERNEL_SHA256: &str = "1ca826ab553b7a75bc4309705f70131bc29a7fb2f4b720fdfef0687e2bb936da";', 'pub const KERNEL_SHA256: &str = "7c4084c5069889d7a343e49ccc06a91f862f18055096a90e4c30ae90f7d2f8b7";');
+      if (patchedPin !== t) { fs.writeFileSync(pinRs, patchedPin); log('Retargeted KDK pin to 26C62 in working copy.'); }
+    }
+    for (const rel of ['tools/m27/r273/pipeline/config.sh', 'tools/m27/r273/pipeline/05-src-portable.sh']) {
+      const fp = path.join(src, rel);
+      if (fs.existsSync(fp)) {
+        const t = fs.readFileSync(fp, 'utf8');
+        const patched = t.split('26C5056a').join('26C62');
+        if (patched !== t) { fs.writeFileSync(fp, patched); log(`Retargeted ${path.basename(rel)} to build 26C62 in working copy.`); }
+      }
+    }
+  } catch (e) { log(`Could not retarget 26C62 constants: ${e.message}`); }
   if (!cfg.lowmem) return;
   const mainRs = path.join(src, 'tools/m27/r273/pipeline/portable/m27src/src/main.rs');
   if (fs.existsSync(mainRs)) {
@@ -404,10 +428,10 @@ async function startFlow(cfg) {
     if (fs.existsSync(mediaBin)) env.ANATHEMA_MEDIA = mediaBin;
     const m27aotBin = path.join(src, 'target/release/m27aot');
     if (fs.existsSync(m27aotBin)) env.M27AOT = m27aotBin;
-    const kernel = path.join(work, 'kdk/k_26C5056a/kdk_files/System/Library/Kernels/kernel');
+    const kernel = path.join(work, 'kdk/k_26C62/kdk_files/System/Library/Kernels/kernel');
     if (!fs.existsSync(kernel)) {
-      log('Fetching+extracting KDK 26C5056a locally…');
-      const bashCmd = 'cargo +1.99.1 build --locked --release -p anathema-media && M=target/release/anathema-media && dmg=$("$M" kdk fetch 26C5056a --out "$KDK_DIR") && "$M" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files" && rm -f "$dmg" && echo Deleted-KDK-dmg-after-extraction';
+      log('Fetching+extracting KDK 26C62 locally…');
+      const bashCmd = 'cargo +1.99.1 build --locked --release -p anathema-media && M=target/release/anathema-media && dmg=$("$M" kdk fetch 26C62 --out "$KDK_DIR") && "$M" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files" && rm -f "$dmg" && echo Deleted-KDK-dmg-after-extraction';
       const rc = await run('bash', ['-lc', bashCmd], { cwd: src, env });
       if (rc !== 0) throw new Error(`Fetching KDK failed (exit ${rc}). ${lastError}`);
       if (fs.existsSync(mediaBin)) env.ANATHEMA_MEDIA = mediaBin;
