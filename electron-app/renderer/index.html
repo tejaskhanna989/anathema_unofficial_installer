@@ -49,8 +49,25 @@
         <label class="row switch-row"><div><div class="row-title">Low-memory extractor (recommended)</div><div class="row-sub">Caps extractor threads/cache so it does not OOM on 8 GB machines.</div></div><input type="checkbox" id="lowmemSw" checked></label>
         <label class="row switch-row"><div><div class="row-title">Auto-install missing build tools</div><div class="row-sub">Installs missing tools with your package manager when needed. Turn off to fail immediately instead.</div></div><input type="checkbox" id="autoinstallSw" checked></label>
         <label class="row switch-row"><div><div class="row-title">Skip pipeline KVM/OVMF preflight</div><div class="row-sub">This flow stops at the container; the QEMU check is separate and optional.</div></div><input type="checkbox" id="preflightSw" checked></label>
-        <label class="row switch-row"><div><div class="row-title">Slim profile — skip heavy apps</div><div class="row-sub">Removes Music, TV, Podcasts, Books, Photos, Maps, Freeform, Weather, Journal, News, Stocks, VoiceMemos, Home and FindMy before building. Core macOS, Finder and System Settings stay whole. Much faster build, smaller USB.</div></div><input type="checkbox" id="slimSw" checked></label>
-        <label class="row switch-row"><div><div class="row-title">Low Storage Mode — finish on ~55 GB</div><div class="row-sub">Stages cryptexes, AOT outputs and payload on your mounted USB, streams the root tar instead of writing a 27 GB file, and cleans regenerable junk. The USB is only wiped at flash time. Needs the USB mounted during the build.</div></div><input type="checkbox" id="lowDiskSw" checked></label>
+        <details class="advanced" style="margin-top:10px"><summary>Choose apps to remove (slim build)</summary>
+          <div class="row-sub" style="margin:6px 2px">Ticked apps are left out entirely — not converted, not installed. Untick any you want to keep. Core macOS, Finder and System Settings are always kept.</div>
+          <div class="app-grid">
+            <label><input type="checkbox" class="remove-app" value="Music" checked> Music</label>
+            <label><input type="checkbox" class="remove-app" value="TV" checked> TV</label>
+            <label><input type="checkbox" class="remove-app" value="Podcasts" checked> Podcasts</label>
+            <label><input type="checkbox" class="remove-app" value="Books" checked> Books</label>
+            <label><input type="checkbox" class="remove-app" value="Photos" checked> Photos</label>
+            <label><input type="checkbox" class="remove-app" value="Maps" checked> Maps</label>
+            <label><input type="checkbox" class="remove-app" value="Freeform" checked> Freeform</label>
+            <label><input type="checkbox" class="remove-app" value="Weather" checked> Weather</label>
+            <label><input type="checkbox" class="remove-app" value="Journal" checked> Journal</label>
+            <label><input type="checkbox" class="remove-app" value="News" checked> News</label>
+            <label><input type="checkbox" class="remove-app" value="Stocks" checked> Stocks</label>
+            <label><input type="checkbox" class="remove-app" value="VoiceMemos" checked> VoiceMemos</label>
+            <label><input type="checkbox" class="remove-app" value="Home" checked> Home</label>
+            <label><input type="checkbox" class="remove-app" value="FindMy" checked> FindMy</label>
+          </div>
+        </details>        <label class="row switch-row"><div><div class="row-title">Low Storage Mode — finish on ~55 GB</div><div class="row-sub">Stages cryptexes, AOT outputs and payload on your mounted USB, streams the root tar instead of writing a 27 GB file, and cleans regenerable junk. The USB is only wiped at flash time. Needs the USB mounted during the build.</div></div><input type="checkbox" id="lowDiskSw" checked></label>
       </div>
     </section>
 

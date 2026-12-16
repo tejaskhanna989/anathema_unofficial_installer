@@ -184,7 +184,7 @@ function collectCfg() {
     autoinstall: $('autoinstallSw').checked,
     skipPreflight: $('preflightSw').checked,
     bootOnly: $('bootonlySw').checked,
-    slim: $('slimSw').checked,
+    slimApps: [...document.querySelectorAll('.remove-app:checked')].map((el) => el.value),
     lowDisk: $('lowDiskSw').checked,
     keepIntermediates: $('keepSw').checked,
     threadsCap: Number($('threadsSel').value),
