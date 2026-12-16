@@ -180,6 +180,9 @@ async function buildLoader(cfg) {
   const existing = downloadedEfi() || bundledEfi() || officialEfi();
   if (existing) { log(`Using existing EFI loader: ${existing}`); return existing; }
   const src = await ensureOfficialSrc(cfg);
+  log('Ensuring Rust x86_64-unknown-uefi target (one-time, ~100 MB if missing)…');
+  const trc = await run('rustup', ['+1.99.1', 'target', 'add', 'x86_64-unknown-uefi'], { cwd: src }).catch(() => 1);
+  if (trc !== 0) log('Warning: rustup target add x86_64-unknown-uefi failed — loader build may fail if the target std is missing.');
   log('Building loader locally with cargo (as your user)…');
   let rc = await run('cargo', ['+1.99.1', 'build', '--locked', '--release', '-p', 'anathema-xboot', '--target', 'x86_64-unknown-uefi'], { cwd: src });
   if (rc !== 0) throw new Error(`Building the loader failed (exit ${rc}). ${lastError}`);
