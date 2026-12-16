@@ -192,6 +192,17 @@ async function buildLoader(cfg) {
 }
 
 function patchWorkingCopy(src, cfg) {
+  // 20-exports: in no-tahoe mode the Tahoe stand-in dirs do not exist; find fails under pipefail. Always patch.
+  const expSh = path.join(src, 'tools/m27/r273/pipeline/20-exports-portable.sh');
+  if (fs.existsSync(expSh)) {
+    try {
+      const t0 = fs.readFileSync(expSh, 'utf8');
+      const patched0 = t0.replace(
+        'tahoe() { find "$WORK/tahoe_x86" "$WORK/tahoe_x86b" -type f -print0 | "${EXP[@]}" macho; }\npart tahoe tahoe',
+        'tahoe() { find "$WORK/tahoe_x86" "$WORK/tahoe_x86b" -type f -print0 2>/dev/null | "${EXP[@]}" macho; }\nif [ -d "$WORK/tahoe_x86" ] || [ -d "$WORK/tahoe_x86b" ]; then part tahoe tahoe; else : > "$T/tahoe.txt"; log "exports: no Tahoe stand-ins (no-tahoe mode)"; fi');
+      if (patched0 !== t0) { fs.writeFileSync(expSh, patched0); log('Patched 20-exports for no-tahoe mode in working copy.'); }
+    } catch (e) { log(`Could not patch 20-exports: ${e.message}`); }
+  }
   if (!cfg.lowmem) return;
   const mainRs = path.join(src, 'tools/m27/r273/pipeline/portable/m27src/src/main.rs');
   if (fs.existsSync(mainRs)) {
@@ -372,10 +383,22 @@ async function startFlow(cfg) {
     const kdkDir = path.join(work, 'kdk');
     const env = { ...process.env, WORK: work, M27_DMG: workDmg, KDK_DIR: kdkDir, DEBDIR: path.join(work, 'deb'), MIN_FREE_GB: '40', SKIP_PREFLIGHT: cfg.skipPreflight ? '1' : '0', RUSTUP_TOOLCHAIN: '1.99.1', AOT_DIR: path.join(src, 'tools/m27/aot') };
     const rtDir = path.join(work, 'prebuilt/rt');
-    if (!['aot_rt.c.o', 'aot_abi.c.o', 'aot_x86.s.o'].every((f) => fs.existsSync(path.join(rtDir, f)))) {
+    if (!['aot_rt.c.o', 'aot_abi.c.o', 'aot_x86.s.o', 'aot_cxx.cpp.o'].every((f) => fs.existsSync(path.join(rtDir, f)))) {
+      let rtEnv = env;
+      if (!fs.existsSync(path.join(rtDir, 'aot_cxx.cpp.o'))) {
+        // aot_cxx.cpp needs libc++ headers (mangled names embed the libc++ version); fetch once, then rebuild.
+        const fetchDir = path.join(work, 'libcxx-fetch');
+        if (!fs.existsSync(path.join(fetchDir, 'v1'))) {
+          log('Fetching libc++ headers for the C++ runtime object…');
+          const frc = await run('bash', [path.join(src, 'tools/m27/aot/rt/sdkfree/fetch-libcxx.sh'), fetchDir], { cwd: src, env });
+          if (frc !== 0) throw new Error(`Fetching libc++ headers failed (exit ${frc}). ${lastError}`);
+        }
+        rtEnv = { ...env, M27AOT_LIBCXX_INC: path.join(fetchDir, 'v1') };
+      }
       log('Building m27aot runtime objects locally…');
-      const rc = await run('cargo', ['+1.99.1', 'run', '--locked', '--release', '--manifest-path', path.join(src, 'tools/m27/aot/Cargo.toml'), '--', '--build-rt', rtDir, '--sdkfree'], { cwd: src, env });
+      const rc = await run('cargo', ['+1.99.1', 'run', '--locked', '--release', '--manifest-path', path.join(src, 'tools/m27/aot/Cargo.toml'), '--', '--build-rt', rtDir, '--sdkfree'], { cwd: src, env: rtEnv });
       if (rc !== 0) throw new Error(`Building m27aot runtime objects failed (exit ${rc}). ${lastError}`);
+      if (!fs.existsSync(path.join(rtDir, 'aot_cxx.cpp.o'))) throw new Error('aot_cxx.cpp.o still missing after libc++ runtime rebuild.');
     }
     const mediaBin = path.join(src, 'target/release/anathema-media');
     if (fs.existsSync(mediaBin)) env.ANATHEMA_MEDIA = mediaBin;

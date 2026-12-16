@@ -27,8 +27,8 @@ part arm64e "${EXP[@]}" cache "$SRC_ROOT/System/Volumes/Preboot/Cryptexes/OS/Sys
 [ "${EXPORTS_HOST_ONLY:-}" = 1 ] && exit 0
 [ -f "$TD" ] || die "run 10-tahoe-portable.sh first"
 rm -f "$T/tahoe.txt"
-tahoe() { find "$WORK/tahoe_x86" "$WORK/tahoe_x86b" -type f -print0 | "${EXP[@]}" macho; }
-part tahoe tahoe
+tahoe() { find "$WORK/tahoe_x86" "$WORK/tahoe_x86b" -type f -print0 2>/dev/null | "${EXP[@]}" macho; }
+if [ -d "$WORK/tahoe_x86" ] || [ -d "$WORK/tahoe_x86b" ]; then part tahoe tahoe; else : > "$T/tahoe.txt"; log "exports: no Tahoe stand-ins (no-tahoe mode)"; fi
 wc -l "$T"/*.txt >&2
 cat "$T"/cache.txt "$T"/disk.txt "$T"/arm64e.txt "$T"/tahoe.txt | LC_ALL=C sort -u > "$O.tmp" && mv "$O.tmp" "$O"
 log "exports: $(wc -l < "$O") symbols"
