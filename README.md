@@ -1,4 +1,4 @@
-# Anathema Unofficial Linux Installer
+# Chandramahira Flasher
 
 Unofficial Linux app that prepares an Anathema macOS 27 (Golden Gate) boot USB.
 

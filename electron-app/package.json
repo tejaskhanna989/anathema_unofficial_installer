@@ -1,9 +1,9 @@
 {
-  "name": "anathema-unofficial-linux-installer",
+  "name": "chandramahira-flasher",
   "version": "1.5.0",
-  "description": "Anathema Unofficial Linux Installer — downloads, builds locally, flashes USB",
+  "description": "Chandramahira Flasher — downloads, builds locally, flashes USB",
   "main": "main.js",
-  "author": "Anathema Unofficial Linux Installer contributors",
+  "author": "Chandramahira Flasher contributors",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
@@ -11,7 +11,7 @@
   },
   "build": {
     "appId": "org.anathema.Installer",
-    "productName": "Anathema Unofficial Linux Installer",
+    "productName": "Chandramahira Flasher",
     "files": [
       "main.js",
       "preload.js",
