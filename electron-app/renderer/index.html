@@ -49,6 +49,8 @@
         <label class="row switch-row"><div><div class="row-title">Low-memory extractor (recommended)</div><div class="row-sub">Caps extractor threads/cache so it does not OOM on 8 GB machines.</div></div><input type="checkbox" id="lowmemSw" checked></label>
         <label class="row switch-row"><div><div class="row-title">Auto-install missing build tools</div><div class="row-sub">Installs missing tools with your package manager when needed. Turn off to fail immediately instead.</div></div><input type="checkbox" id="autoinstallSw" checked></label>
         <label class="row switch-row"><div><div class="row-title">Skip pipeline KVM/OVMF preflight</div><div class="row-sub">This flow stops at the container; the QEMU check is separate and optional.</div></div><input type="checkbox" id="preflightSw" checked></label>
+        <label class="row switch-row"><div><div class="row-title">Slim profile — skip heavy apps</div><div class="row-sub">Removes Music, TV, Podcasts, Books, Photos, Maps, Freeform, Weather, Journal, News, Stocks, VoiceMemos, Home and FindMy before building. Core macOS, Finder and System Settings stay whole. Much faster build, smaller USB.</div></div><input type="checkbox" id="slimSw" checked></label>
+        <label class="row switch-row"><div><div class="row-title">Low Storage Mode — finish on ~55 GB</div><div class="row-sub">Stages cryptexes, AOT outputs and payload on your mounted USB, streams the root tar instead of writing a 27 GB file, and cleans regenerable junk. The USB is only wiped at flash time. Needs the USB mounted during the build.</div></div><input type="checkbox" id="lowDiskSw" checked></label>
       </div>
     </section>
 
@@ -101,10 +103,6 @@
         <div class="row"><div><div class="row-title">Before flashing, I must…</div><div class="row-sub" id="usbInfoLabel">No drive selected</div></div><button id="ejectBtn" class="pill-btn">Eject</button></div>
         <div class="row"><div class="row-title">Confirmation</div><select id="confirmSel"><option value="twice" selected>Type twice (safest)</option><option value="once">Type once</option><option value="click">Click only</option></select></div>
         <label class="row switch-row"><div><div class="row-title">Verify after writing</div><div class="row-sub">Checks the USB right after flashing.</div></div><input type="checkbox" id="verifySw" checked></label>
-      </div>
-      <div class="group"><div class="group-title">Build size</div>
-        <label class="row switch-row"><div><div class="row-title">Slim profile — skip heavy apps</div><div class="row-sub">Removes Music, TV, Podcasts, Books, Photos, Maps, Freeform, Weather, Journal, News, Stocks, VoiceMemos, Home and FindMy before building. Core macOS, Finder and System Settings stay whole. Much faster build, smaller USB.</div></div><input type="checkbox" id="slimSw" checked></label>
-        <label class="row switch-row"><div><div class="row-title">Low Storage Mode — finish on ~55 GB</div><div class="row-sub">Stages cryptexes, AOT outputs and payload on your mounted USB, streams the root tar instead of writing a 27 GB file, and cleans regenerable junk. The USB is only wiped at flash time. Needs the USB mounted during the build.</div></div><input type="checkbox" id="lowDiskSw" checked></label>
       </div>
       <div class="group"><div class="group-title">Files</div>
         <div class="row"><div><div class="row-title">Working folder</div><div class="row-sub" id="folderLabel">~/linux-anathema</div><div class="row-sub" id="storageLabel">—</div></div><button id="openFolderBtn" class="pill-btn">Open</button></div>

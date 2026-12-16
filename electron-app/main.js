@@ -213,7 +213,10 @@ function setupUsbStaging(work, cfg) {
     for (const sub of ['cryptexes', 'aot', 'payload']) fs.mkdirSync(path.join(stageRoot, sub), { recursive: true });
     const cryLink = path.join(work, 'root27', 'System', 'Volumes', 'Preboot', 'Cryptexes');
     fs.mkdirSync(path.dirname(cryLink), { recursive: true });
-    if (!fs.existsSync(cryLink)) fs.symlinkSync(path.join(stageRoot, 'cryptexes'), cryLink, 'dir');
+    let scratchFree = Infinity;
+    try { const st = fs.statfsSync(usb.mounts[0]); scratchFree = st.bavail * st.bsize; } catch {}
+    if (!fs.existsSync(cryLink) && scratchFree >= 20 * 1024 ** 3) fs.symlinkSync(path.join(stageRoot, 'cryptexes'), cryLink, 'dir');
+    else if (!fs.existsSync(cryLink)) log(`Low-disk staging: scratch has only ${human(scratchFree)} free (<20 GB) — cryptexes stay on the internal disk (needs ~18 GB more headroom there).`);
     const aotLink = path.join(work, 'aot');
     if (!fs.existsSync(aotLink)) fs.symlinkSync(path.join(stageRoot, 'aot'), aotLink, 'dir');
     const payLink = path.join(work, 'payload');
