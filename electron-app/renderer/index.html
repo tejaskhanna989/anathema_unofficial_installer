@@ -31,6 +31,16 @@
     </section>
 
     <section class="page" data-page="1">
+      <div class="step-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="72" height="72"><path d="M48 12 a36 36 0 1 0 0 72 a36 36 0 1 0 0 -72 Z" fill="none" stroke="#0a84ff" stroke-width="5"/><path d="M48 24 v48 M24 48 h48" stroke="#0a84ff" stroke-width="5"/></svg></div>
+      <h2>Do you want…?</h2>
+      <p class="body">Choose what the USB should contain.</p>
+      <div class="group">
+        <label class="row switch-row"><div><div class="row-title">A Pre-Installed USB</div><div class="row-sub">Full macOS 27.3 with the system preinstalled; boots to the desktop. Output: anathema-usb-installer.img.</div></div><input type="checkbox" id="modePreinstalled" checked></label>
+        <label class="row switch-row"><div><div class="row-title">A Setup USB</div><div class="row-sub">macOS Installer only: boot files + macOS installer payload, no preinstalled root. Output: anathema-unofficial-macos-installer.img.</div></div><input type="checkbox" id="modeSetup"></label>
+      </div>
+    </section>
+
+    <section class="page" data-page="2">
       <div class="step-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="72" height="72"><path d="M14 26a6 6 0 0 1 6-6h18l8 9h30a6 6 0 0 1 6 6v38a6 6 0 0 1-6 6H20a6 6 0 0 1-6-6z" fill="none" stroke="#0a84ff" stroke-width="5" stroke-linejoin="round"/></svg></div>
       <h2>Choose Your Installer Source</h2>
       <p class="body">Select a macOS installer file below, or let the app download it for you.</p>
@@ -40,7 +50,7 @@
       </div>
     </section>
 
-    <section class="page" data-page="2">
+    <section class="page" data-page="3">
       <div class="step-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="72" height="72"><g stroke="#0a84ff" stroke-width="5" stroke-linecap="round"><line x1="16" y1="30" x2="80" y2="30"/><line x1="16" y1="48" x2="80" y2="48"/><line x1="16" y1="66" x2="80" y2="66"/></g><g fill="#0a84ff"><circle cx="34" cy="30" r="7"/><circle cx="60" cy="48" r="7"/><circle cx="44" cy="66" r="7"/></g></svg></div>
       <h2>Options</h2>
       <p class="body">How the build and flash should behave on this PC.</p>
@@ -67,11 +77,13 @@
             <label><input type="checkbox" class="remove-app" value="Home" checked> Home</label>
             <label><input type="checkbox" class="remove-app" value="FindMy" checked> FindMy</label>
           </div>
-        </details>        <label class="row switch-row"><div><div class="row-title">Low Storage Mode — finish on ~55 GB</div><div class="row-sub">Stages cryptexes, AOT outputs and payload on your mounted USB, streams the root tar instead of writing a 27 GB file, and cleans regenerable junk. The USB is only wiped at flash time. Needs the USB mounted during the build.</div></div><input type="checkbox" id="lowDiskSw" checked></label>
+        </details>
+        <div id="bootonlyRow">        <label class="row switch-row"><div><div class="row-title">Boot-files only (EFI/loader + kernel)</div><div class="row-sub">Skips the macOS userland build and writes just the boot files to the USB. Fast, but the stick won’t boot to a desktop — use it only to test the loader/kernel stage.</div></div><input type="checkbox" id="bootonlySw"></label></div>
+        <label class="row switch-row"><div><div class="row-title">Low Storage Mode — finish on ~55 GB</div><div class="row-sub">Stages cryptexes, AOT outputs and payload on your mounted USB, streams the root tar instead of writing a 27 GB file, and cleans regenerable junk. The USB is only wiped at flash time. Needs the USB mounted during the build.</div></div><input type="checkbox" id="lowDiskSw" checked></label>
       </div>
     </section>
 
-    <section class="page" data-page="3">
+    <section class="page" data-page="4">
       <div class="step-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 110" width="120" height="82"><rect x="55" y="8" width="50" height="18" rx="4" fill="none" stroke="#0a84ff" stroke-width="5"/><rect x="38" y="26" width="84" height="66" rx="14" fill="none" stroke="#0a84ff" stroke-width="5"/><circle cx="80" cy="59" r="13" fill="none" stroke="#0a84ff" stroke-width="5"/><path d="M80 50v18M71 59h18" stroke="#0a84ff" stroke-width="5" stroke-linecap="round"/></svg></div>
       <h2>Choose USB Drive</h2>
       <div id="diskList" class="group"></div>
@@ -83,7 +95,7 @@
       <label class="row switch-row" style="margin-top:10px"><div><div class="row-title">Make image only — don’t flash</div><div class="row-sub">Builds ~/linux-anathema/anathema-usb-flash-ready.img and stops. Transfer that file to the other PC to flash there.</div></div><input type="checkbox" id="imageOnlySw"></label>
     </section>
 
-    <section class="page" data-page="4">
+    <section class="page" data-page="5">
       <div class="step-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="72" height="72"><path d="M54 8 22 52h20l-6 36 36-48H50z" fill="none" stroke="#0a84ff" stroke-width="5" stroke-linejoin="round"/></svg></div>
       <h2>Flash Options</h2>
       <div class="group">
@@ -94,7 +106,7 @@
       </div>
     </section>
 
-    <section class="page" data-page="5">
+    <section class="page" data-page="6">
       <div class="step-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="72" height="72"><g fill="none" stroke="#0a84ff" stroke-width="5" stroke-linecap="round"><circle cx="48" cy="48" r="14"/><path d="M48 10v12M48 74v12M10 48h12M74 48h12M21 21l9 9M66 66l9 9M75 21l-9 9M30 66l-9 9"/></g></svg></div>
       <h2>Setting Up…</h2>
       <div id="progressTrack"><div id="progressBar"></div></div>
@@ -134,7 +146,6 @@
         <summary>Advanced — leave these alone unless you know why</summary>
         <div class="row"><div class="row-title">Extractor threads</div><select id="threadsSel"><option value="1">1</option><option value="2" selected>2</option><option value="8">8 (all cores)</option></select></div>
         <div class="row"><div class="row-title">UDIF cache chunks</div><select id="cacheSel"><option value="4">4</option><option value="16" selected>16</option><option value="64">64</option></select></div>
-        <label class="row switch-row"><div><div class="row-title">Boot-files only</div><div class="row-sub">Skip the macOS userland build.</div></div><input type="checkbox" id="bootonlySw"></label>
         <label class="row switch-row"><div><div class="row-title">Keep intermediates</div><div class="row-sub">Uses more disk; skips cleanup.</div></div><input type="checkbox" id="keepSw"></label>
         <div class="row"><div class="row-title">Custom pkg URL (blank = default)</div></div>
         <div class="row"><input id="pkgUrlInput" class="text-input" placeholder="https://swcdn.apple.com/.../InstallAssistant.pkg"></div>
@@ -153,14 +164,15 @@
         <label class="row switch-row"><div><div class="row-title">Animations</div><div class="row-sub">Page transitions, floating icons and hover effects.</div></div><input type="checkbox" id="animSw" checked></label>
       </div>
       <div class="group"><div class="group-title">Presets</div>
-        <div class="row"><div><div class="row-title">Glass style</div><div class="row-sub">One tap sets opacity, blur and saturation. Sliders below still fine-tune.</div></div><div class="btn-row" style="margin-top:0"><button class="pill-btn" data-preset="clear">Clear</button><button class="pill-btn" data-preset="balanced">Balanced</button><button class="pill-btn" data-preset="frosted">Frosted</button><button class="pill-btn" data-preset="solid">Solid</button></div></div>
+        <div class="row"><div><div class="row-title">Glass style</div><div class="row-sub">One tap applies a style; the sliders for that style are shown.</div></div><div class="btn-row" style="margin-top:0"><button class="pill-btn" data-preset="solid">Solid</button><button class="pill-btn" data-preset="frostedGlass">Frosted Glass</button><button class="pill-btn" data-preset="mica">Mica Transparent</button><button class="pill-btn" data-preset="appleLiquidGlass">Apple Liquid Glass</button></div></div>
       </div>
       <div class="group"><div class="group-title">Glass &amp; Blur</div>
-        <div class="row slider-row"><div><div class="row-title">Background blur</div><div class="row-sub">Blur on gg.png / ggd.png behind the window.</div></div><div class="slider-cell"><input type="range" id="uiBlurRange" min="0" max="60" step="1"><span class="slider-val" id="uiBlurVal"></span></div></div>
-        <div class="row slider-row"><div><div class="row-title">Liquid glass opacity</div><div class="row-sub">Lower = clearer glass, higher = frosted card and buttons.</div></div><div class="slider-cell"><input type="range" id="uiGlassRange" min="10" max="98" step="1"><span class="slider-val" id="uiGlassVal"></span></div></div>
-        <div class="row slider-row"><div><div class="row-title">Glass blur</div><div class="row-sub">Backdrop blur inside the card and buttons.</div></div><div class="slider-cell"><input type="range" id="uiGlassBlurRange" min="0" max="50" step="1"><span class="slider-val" id="uiGlassBlurVal"></span></div></div>
-        <div class="row slider-row"><div><div class="row-title">Glass border strength</div><div class="row-sub">Hairline edge around the card and panels.</div></div><div class="slider-cell"><input type="range" id="uiBorderRange" min="0" max="80" step="1"><span class="slider-val" id="uiBorderVal"></span></div></div>
-        <div class="row slider-row"><div><div class="row-title">Glass saturation</div><div class="row-sub">Colour richness through the glass.</div></div><div class="slider-cell"><input type="range" id="uiGlassSatRange" min="100" max="220" step="5"><span class="slider-val" id="uiGlassSatVal"></span></div></div>
+        <div class="row slider-row glass-opt"><div><div class="row-title">Background blur</div><div class="row-sub">Blur on gg.png / ggd.png behind the window.</div></div><div class="slider-cell"><input type="range" id="uiBlurRange" min="0" max="60" step="1"><span class="slider-val" id="uiBlurVal"></span></div></div>
+        <div class="row slider-row glass-opt"><div><div class="row-title">Liquid glass opacity</div><div class="row-sub">Lower = clearer glass, higher = frosted card and buttons.</div></div><div class="slider-cell"><input type="range" id="uiGlassRange" min="10" max="98" step="1"><span class="slider-val" id="uiGlassVal"></span></div></div>
+        <div class="row slider-row glass-opt"><div><div class="row-title">Glass blur</div><div class="row-sub">Backdrop blur inside the card and buttons.</div></div><div class="slider-cell"><input type="range" id="uiGlassBlurRange" min="0" max="50" step="1"><span class="slider-val" id="uiGlassBlurVal"></span></div></div>
+        <div class="row slider-row glass-opt"><div><div class="row-title">Glass border strength</div><div class="row-sub">Hairline edge around the card and panels.</div></div><div class="slider-cell"><input type="range" id="uiBorderRange" min="0" max="80" step="1"><span class="slider-val" id="uiBorderVal"></span></div></div>
+        <div class="row slider-row glass-opt"><div><div class="row-title">Glass saturation</div><div class="row-sub">Colour richness through the glass.</div></div><div class="slider-cell"><input type="range" id="uiGlassSatRange" min="100" max="220" step="5"><span class="slider-val" id="uiGlassSatVal"></span></div></div>
+        <div class="row slider-row glass-opt"><div><div class="row-title">Glass Meltness</div><div class="row-sub">How melted/fluid the glass is. -1% = none, 150% = max.</div></div><div class="slider-cell"><input type="range" id="uiGlassMeltRange" min="-1" max="150" step="1"><span class="slider-val" id="uiGlassMeltVal"></span></div></div>
       </div>
       <div class="group"><div class="group-title">Shape, Size &amp; Shadow</div>
         <div class="row slider-row"><div><div class="row-title">Card corner radius</div></div><div class="slider-cell"><input type="range" id="uiRadiusRange" min="0" max="48" step="1"><span class="slider-val" id="uiRadiusVal"></span></div></div>
