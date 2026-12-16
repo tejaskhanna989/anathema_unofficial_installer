@@ -519,9 +519,28 @@ async function startFlow(cfg) {
       return finishOk(cfg, image);
     }
 
-    // Storage gate: >40 GB normally; the setup-only mode (no APFS root) and
-    // Low Storage Mode only need >24 GB.
-    const gateGb = (cfg.mode === 'setup' || cfg.lowDisk) ? 24 : MIN_FREE_GB;
+    // Setup USB mode: build a bootable Anathema USB that carries the macOS
+    // installer (SharedSupport.dmg) as payload — no preinstalled APFS root,
+    // no full userland build.
+    if (cfg.mode === 'setup') {
+      if (!fs.existsSync(workDmg)) throw new Error(`SharedSupport.dmg not found at ${workDmg}. Download/select the macOS installer first.`);
+      progress(40, '40.0% — building macOS Setup USB image…', 90);
+      const image = path.join(WORKDIR, imageName(cfg));
+      const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt', '--payload', workDmg];
+      log('> ' + build.join(' '));
+      const rc = await run(build[0], build.slice(1), { cwd: path.join(__dirname, '..') });
+      if (rc !== 0) throw new Error(`Building setup USB image failed (exit ${rc}). ${lastError}`);
+      verifyBuiltImage(image, false);
+      if (cfg.imageOnly) {
+        cleanupBoth(cfg);
+        return finishOk(cfg, image);
+      }
+      await flashImage(cfg, image, false);
+      return finishOk(cfg, image);
+    }
+
+    // Storage gate: >40 GB normally; Low Storage Mode only needs >24 GB.
+    const gateGb = cfg.lowDisk ? 24 : MIN_FREE_GB;
     const free = fs.statfsSync(WORKDIR).bavail * fs.statfsSync(WORKDIR).bsize;
     log(`Free storage here: ${human(free)} (need > ${gateGb} GB)`);
     if (free <= gateGb * 1024 ** 3) throw new Error(`Not enough free storage: need more than ${gateGb} GB, have ${human(free)}. Free space, then retry.`);
