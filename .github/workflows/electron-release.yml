@@ -78,7 +78,11 @@ jobs:
               --notes "## Chandramahira Flasher $VERSION
 
           ### Fixes
-          - Fix host command crash in AppImage builds: do not leak bundled/AppImage libc into system commands (fixes \`curl: symbol lookup error ... libc.so.6: undefined symbol: __pointer_chk_guard\` during installer download).
+          - Fix host command crash in AppImage builds: do not leak bundled/AppImage libc into system commands (fixes curl/glibc symbol lookup errors).
+          - Auto-install missing build tools (clang/zstd/qemu-img/mtools/dosfstools/rustup) when enabled (default: ON, Recommended).
+          - Auto-install/check Rust toolchain 1.99.1 (fixes \`toolchain '1.99.1-...' is not installed\`).
+          - Detect pinned KDK build from source (fixes hardcoded KDK build mismatch / no pinned KDK errors).
+          - Log failures to the black log box and prevent overlapping duplicate runs.
 
           ### Notes
           - \"A Setup USB\" mode is **NEW/UNTESTED**.
