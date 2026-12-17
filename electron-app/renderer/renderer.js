@@ -196,22 +196,32 @@ function collectCfg() {
 }
 
 async function runFlow() {
+  if (running) { appendLog('Already running — ignoring duplicate start.'); return; }
   const cfg = collectCfg();
   lastCfg = cfg;
   setRunning(true);
   showPage(6);
   setProgress(1, 'Setting up…');
-  const res = await window.api.startFlow(cfg);
-  setRunning(false);
-  if (res.ok) {
-    const msg = cfg.imageOnly
-      ? `Image ready: ${res.image}\n\nCopy this .img file to the other PC and flash it there with Transfer mode.\n\n${res.qemuNote || ''}`
-      : `You are done — USB installer is ready.\n\n${res.qemuNote || ''}\nSafely eject the USB and boot from it (UEFI, Secure Boot off).`;
-    await showModal({ title: 'Done', text: msg, okLabel: 'Done', cancelLabel: 'Close' });
-    if ($('autocloseSw').checked) window.api.windowClose();
-  } else {
-    const retry = await showModal({ title: 'Setup failed', text: `${res.error || 'Unknown error'}\n\nRetry, or cancel?`, okLabel: 'Retry', cancelLabel: 'Cancel' });
-    if (retry) runFlow();
+  try {
+    const res = await window.api.startFlow(cfg);
+    if (res.ok) {
+      const msg = cfg.imageOnly
+        ? `Image ready: ${res.image}\n\nCopy this .img file to the other PC and flash it there with Transfer mode.\n\n${res.qemuNote || ''}`
+        : `You are done — USB installer is ready.\n\n${res.qemuNote || ''}\nSafely eject the USB and boot from it (UEFI, Secure Boot off).`;
+      await showModal({ title: 'Done', text: msg, okLabel: 'Done', cancelLabel: 'Close' });
+      if ($('autocloseSw').checked) window.api.windowClose();
+    } else {
+      appendLog('FAILED: ' + (res.error || 'Unknown error'));
+      const retry = await showModal({ title: 'Setup failed', text: `${res.error || 'Unknown error'}\n\nRetry, or cancel?`, okLabel: 'Retry', cancelLabel: 'Cancel' });
+      if (retry) { setRunning(false); return runFlow(); }
+    }
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    appendLog('FAILED: ' + msg);
+    const retry = await showModal({ title: 'Setup failed', text: `${msg}\n\nRetry, or cancel?`, okLabel: 'Retry', cancelLabel: 'Cancel' });
+    if (retry) { setRunning(false); return runFlow(); }
+  } finally {
+    setRunning(false);
   }
 }
 

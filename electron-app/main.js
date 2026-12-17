@@ -17,6 +17,7 @@ const MIN_FREE_GB = 40;
 
 let win = null;
 let lastError = '';
+let flowRunning = false;
 
 function resPath(...parts) {
   const base = app.isPackaged ? path.join(process.resourcesPath) : path.join(__dirname, 'resources');
@@ -110,9 +111,24 @@ function sanitizeEnvForSystemCmd(env) {
   }
 }
 
+function extraPathDirs() {
+  const home = os.homedir();
+  return [path.join(home, '.cargo', 'bin'), '/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'];
+}
+function ensurePath(env) {
+  const parts = (env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const d of extraPathDirs()) if (!parts.includes(d)) parts.push(d);
+  env.PATH = parts.join(path.delimiter);
+  return env;
+}
+function whichTool(t) {
+  return which(t) || extraPathDirs().map((d) => path.join(d, t)).find((p) => fs.existsSync(p)) || null;
+}
+
 function run(cmd, args, opts = {}) {
   return new Promise((resolve) => {
     const env = { ...process.env, ...(opts.env || {}) };
+    ensurePath(env);
     const bbin = bundledBinDir();
     const cmdPath = path.isAbsolute(cmd) ? cmd : (bbin ? path.join(bbin, cmd) : null);
     const isBundled = !!(bbin && cmdPath && fs.existsSync(cmdPath) && cmdPath.startsWith(path.dirname(bbin) + path.sep));
@@ -124,7 +140,13 @@ function run(cmd, args, opts = {}) {
       // Invoking a system/host command: do not leak bundled/AppImage libs into it.
       sanitizeEnvForSystemCmd(env);
     }
-    const p = spawn(cmd, args, { cwd: opts.cwd || undefined, env, windowsHide: true });
+    // Resolve tool from common dirs (desktop launches often miss ~/.cargo/bin).
+    let realCmd = cmd;
+    if (!path.isAbsolute(cmd) && !isBundled) {
+      const found = whichTool(cmd);
+      if (found) realCmd = found;
+    }
+    const p = spawn(realCmd, args, { cwd: opts.cwd || undefined, env, windowsHide: true });
     let buf = '';
     const onData = (d) => {
       buf += d.toString();
@@ -136,11 +158,27 @@ function run(cmd, args, opts = {}) {
     };
     if (p.stdout) p.stdout.on('data', onData);
     if (p.stderr) p.stderr.on('data', onData);
-    p.on('error', (e) => { log(`Failed to run ${cmd}: ${e.message}`); resolve(1); });
+    p.on('error', (e) => { log(`Failed to run ${realCmd}: ${e.message}`); resolve(1); });
     p.on('close', (code) => {
       if (buf.trim()) log(buf.trim());
       resolve(code == null ? 1 : code);
     });
+  });
+}
+
+function runCapture(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    const env = { ...process.env, ...(opts.env || {}) };
+    ensurePath(env);
+    sanitizeEnvForSystemCmd(env);
+    let realCmd = cmd;
+    if (!path.isAbsolute(cmd)) { const found = whichTool(cmd); if (found) realCmd = found; }
+    const p = spawn(realCmd, args, { cwd: opts.cwd || undefined, env, windowsHide: true });
+    let out = '';
+    if (p.stdout) p.stdout.on('data', (d) => { out += d.toString(); });
+    if (p.stderr) p.stderr.on('data', (d) => { out += d.toString(); });
+    p.on('error', () => resolve({ code: 1, out }));
+    p.on('close', (code) => resolve({ code: code == null ? 1 : code, out }));
   });
 }
 
@@ -251,8 +289,15 @@ async function ensureOfficialSrc(cfg) {
 
 async function buildLoader(cfg) {
   const existing = downloadedEfi() || bundledEfi() || officialEfi();
-  if (existing) { log(`Using existing EFI loader: ${existing}`); return existing; }
+  if (existing) {
+    log(`Using existing EFI loader: ${existing}`);
+    // Still ensure image tools; cargo/toolchain only if CLI falls back to cargo.
+    const needCargo = !cliExe();
+    await ensureBuildTools(cfg, { needCargo });
+    return existing;
+  }
   const src = await ensureOfficialSrc(cfg);
+  await ensureBuildTools(cfg, { needCargo: true });
   log('Ensuring Rust x86_64-unknown-uefi target (one-time, ~100 MB if missing)…');
   const trc = await run('rustup', ['+1.99.1', 'target', 'add', 'x86_64-unknown-uefi'], { cwd: src }).catch(() => 1);
   if (trc !== 0) log('Warning: rustup target add x86_64-unknown-uefi failed — loader build may fail if the target std is missing.');
@@ -430,19 +475,19 @@ function patchWorkingCopy(src, cfg) {
 async function installMissingTools(missing) {
   const isRoot = process.getuid && process.getuid() === 0;
   const maps = {
-    pacman: { mmd: 'mtools', mcopy: 'mtools', mdir: 'mtools', 'mkfs.vfat': 'dosfstools', zstd: 'zstd', 'qemu-img': 'qemu-base', clang: 'clang', cargo: 'rust' },
-    apt: { mmd: 'mtools', mcopy: 'mtools', mdir: 'mtools', 'mkfs.vfat': 'dosfstools', zstd: 'zstd', 'qemu-img': 'qemu-utils', clang: 'clang', cargo: 'cargo' },
-    dnf: { mmd: 'mtools', mcopy: 'mtools', mdir: 'mtools', 'mkfs.vfat': 'dosfstools', zstd: 'zstd', 'qemu-img': 'qemu-img', clang: 'clang', cargo: 'cargo' },
+    pacman: { mmd: 'mtools', mcopy: 'mtools', mdir: 'mtools', 'mkfs.vfat': 'dosfstools', zstd: 'zstd', 'qemu-img': 'qemu-base', clang: 'clang', cargo: 'rust', rustup: 'rustup' },
+    apt: { mmd: 'mtools', mcopy: 'mtools', mdir: 'mtools', 'mkfs.vfat': 'dosfstools', zstd: 'zstd', 'qemu-img': 'qemu-utils', clang: 'clang', cargo: 'cargo', rustup: 'rustup' },
+    dnf: { mmd: 'mtools', mcopy: 'mtools', mdir: 'mtools', 'mkfs.vfat': 'dosfstools', zstd: 'zstd', 'qemu-img': 'qemu-img', clang: 'clang', cargo: 'cargo', rustup: 'rustup' },
   };
   let mgr = null;
-  if (which('pacman')) mgr = 'pacman'; else if (which('apt-get')) mgr = 'apt'; else if (which('dnf')) mgr = 'dnf';
-  if (!mgr) throw new Error(`Missing tools (${missing.join(', ')}) and no supported package manager (apt/dnf/pacman) was found.`);
+  if (whichTool('pacman')) mgr = 'pacman'; else if (whichTool('apt-get')) mgr = 'apt'; else if (whichTool('dnf')) mgr = 'dnf';
+  if (!mgr) throw new Error(`Missing tools (${missing.join(', ')}) and no supported package manager (apt/dnf/pacman) was found. Install them manually, then retry.`);
   const pkgs = [...new Set(missing.map((t) => maps[mgr][t] || t))];
-  const inner = mgr === 'pacman' ? `pacman -S --needed --noconfirm ${pkgs.join(' ')}`
-    : mgr === 'apt' ? `apt-get update && apt-get install -y ${pkgs.join(' ')}`
+  const inner = mgr === 'pacman' ? `pacman -Sy --needed --noconfirm ${pkgs.join(' ')}`
+    : mgr === 'apt' ? `apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ${pkgs.join(' ')}`
     : `dnf install -y ${pkgs.join(' ')}`;
   log(`Installing missing tools (${mgr}: ${pkgs.join(' ')})…`);
-  const cmd = (!isRoot && which('pkexec')) ? ['pkexec', 'bash', '-lc', inner] : ['bash', '-lc', inner];
+  const cmd = (!isRoot && whichTool('pkexec')) ? ['pkexec', 'bash', '-lc', inner] : ['bash', '-lc', inner];
   const rc = await run(cmd[0], cmd.slice(1));
   if (rc !== 0) throw new Error(`Installing missing tools (${missing.join(',')}) failed (exit ${rc}). ${lastError}`);
 }
@@ -462,10 +507,66 @@ async function flashImage(cfg, imagePath, isPrebuilt) {
   if (rc !== 0) throw new Error(`Flashing failed (exit ${rc}). ${lastError}`);
 }
 
+let toolchainReady = false;
+async function ensureToolchain(cfg) {
+  if (toolchainReady) return;
+  const tool = '1.99.1';
+  log(`Checking Rust toolchain ${tool} (required for macOS 27 userland build)…`);
+  const probe = await runCapture('cargo', [`+${tool}`, '--version']);
+  if (probe.code === 0) {
+    log(`Rust toolchain ${tool} is ready.`);
+    toolchainReady = true;
+    return;
+  }
+  const msg = `Rust toolchain ${tool} is not installed (cargo +${tool} --version failed).`;
+  if (!cfg.autoinstall) {
+    throw new Error(`${msg} Install it manually: \`rustup toolchain install ${tool}\` then \`cargo +${tool} --version\`, and retry. (Or turn Auto-install missing build tools ON.)`);
+  }
+  if (!whichTool('rustup')) {
+    log('rustup not found — attempting to install rustup/cargo…');
+    await installMissingTools(['rustup']);
+  }
+  if (!whichTool('rustup')) {
+    throw new Error(`${msg} rustup is still not available. Install manually: \`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh\` then \`rustup toolchain install ${tool}\`.`);
+  }
+  log(`Installing Rust toolchain ${tool} via rustup (one-time, may take a few minutes)…`);
+  const rc = await run('rustup', ['toolchain', 'install', tool, '--profile', 'minimal']);
+  if (rc !== 0) throw new Error(`Installing Rust toolchain ${tool} failed (exit ${rc}). ${lastError || ''} Run manually: \`rustup toolchain install ${tool}\`.`);
+  const probe2 = await runCapture('cargo', [`+${tool}`, '--version']);
+  if (probe2.code !== 0) throw new Error(`Rust toolchain ${tool} still not usable after install. Run manually: \`rustup toolchain install ${tool}\` then \`cargo +${tool} --version\`.`);
+  log(`Rust toolchain ${tool} installed.`);
+  toolchainReady = true;
+}
+
+async function ensureBuildTools(cfg, { needCargo } = { needCargo: true }) {
+  const needTools = ['clang', 'zstd', 'qemu-img', 'mmd', 'mcopy', 'mdir', 'mkfs.vfat'];
+  if (needCargo) needTools.push('cargo', 'rustup');
+  log('Checking build tools…');
+  let missing = needTools.filter((t) => !whichTool(t));
+  if (missing.length) {
+    log(`Missing build tools: ${missing.join(', ')}`);
+    if (!cfg.autoinstall) throw new Error(`Missing build tools: ${missing.join(', ')}. Install them manually, then retry. (Auto-install is off.)`);
+    await installMissingTools(missing);
+    missing = needTools.filter((t) => !whichTool(t));
+    if (missing.length) throw new Error(`Missing build tools after install attempt: ${missing.join(', ')}. Install them manually, then retry.`);
+    log('Missing tools installed.');
+  } else {
+    log('Build tools OK.');
+  }
+  if (needCargo) await ensureToolchain(cfg);
+}
+
 async function startFlow(cfg) {
   lastError = '';
+  if (flowRunning) {
+    const msg = 'A build is already running. Wait for it to finish (or restart the app) before starting another.';
+    log(msg);
+    return { ok: false, error: msg };
+  }
+  flowRunning = true;
   ensureWorkdir();
   try {
+    log(`Starting (mode=${cfg.mode || 'preinstalled'}, imageOnly=${!!cfg.imageOnly}, transfer=${!!cfg.transferPath}, lowDisk=${!!cfg.lowDisk})…`);
     // Transfer mode: flash a finished image, or build image around a container.
     if (cfg.transferPath) {
       const tp = cfg.transferPath;
@@ -569,13 +670,8 @@ async function startFlow(cfg) {
     log(`Free storage here: ${human(free)} (need > ${gateGb} GB)`);
     if (free <= gateGb * 1024 ** 3) throw new Error(`Not enough free storage: need more than ${gateGb} GB, have ${human(free)}. Free space, then retry.`);
 
-    // Tools
-    const needTools = ['cargo', 'clang', 'zstd', 'qemu-img', 'mmd', 'mcopy', 'mdir', 'mkfs.vfat'];
-    const missing = needTools.filter((t) => !which(t));
-    if (missing.length) {
-      if (!cfg.autoinstall) throw new Error(`Missing build tools: ${missing.join(', ')}. Install them manually (auto-install is off), then retry.`);
-      throw new Error(`Missing build tools: ${missing.join(', ')}. Use Settings > Auto-install, then retry.`);
-    }
+    // Tools + Rust toolchain (auto-install when enabled)
+    await ensureBuildTools(cfg, { needCargo: true });
 
     // Official sources + runtime objects + KDK
     const src = await ensureOfficialSrc(cfg);
@@ -604,10 +700,22 @@ async function startFlow(cfg) {
     if (fs.existsSync(mediaBin)) env.ANATHEMA_MEDIA = mediaBin;
     const m27aotBin = path.join(src, 'target/release/m27aot');
     if (fs.existsSync(m27aotBin)) env.M27AOT = m27aotBin;
-    const kernel = path.join(work, 'kdk/k_26C62/kdk_files/System/Library/Kernels/kernel');
+    // Determine pinned KDK build from the (possibly retargeted) source.
+    let kdkBuild = '26C62';
+    try {
+      const pinRs = path.join(src, 'crates/anathema-media/src/kdk/pin.rs');
+      if (fs.existsSync(pinRs)) {
+        const m = fs.readFileSync(pinRs, 'utf8').match(/build:\s*"([^"]+)"/);
+        if (m) kdkBuild = m[1];
+      }
+    } catch {}
+    log(`Using KDK build: ${kdkBuild}`);
+    const kernel = path.join(work, `kdk/k_${kdkBuild}/kdk_files/System/Library/Kernels/kernel`);
+    // Also accept legacy mismatched extract dir from older runs.
+    const legacyKernel = path.join(work, 'kdk/k_26C5056a/kdk_files/System/Library/Kernels/kernel');
     if (!fs.existsSync(kernel)) {
-      log('Fetching+extracting KDK 26C62 locally…');
-      const bashCmd = 'cargo +1.99.1 build --locked --release -p anathema-media && M=target/release/anathema-media && dmg=$("$M" kdk fetch 26C62 --out "$KDK_DIR") && "$M" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files" && rm -f "$dmg" && echo Deleted-KDK-dmg-after-extraction';
+      log(`Fetching+extracting KDK ${kdkBuild} locally…`);
+      const bashCmd = `cargo +1.99.1 build --locked --release -p anathema-media && M=target/release/anathema-media && dmg=$("$M" kdk fetch ${kdkBuild} --out "$KDK_DIR") && "$M" kdk extract "$dmg" "$KDK_DIR/k_${kdkBuild}/kdk_files" && rm -f "$dmg" && echo Deleted-KDK-dmg-after-extraction`;
       const rc = await run('bash', ['-lc', bashCmd], { cwd: src, env });
       if (rc !== 0) throw new Error(`Fetching KDK failed (exit ${rc}). ${lastError}`);
       if (fs.existsSync(mediaBin)) env.ANATHEMA_MEDIA = mediaBin;
@@ -616,6 +724,10 @@ async function startFlow(cfg) {
     } else {
       // Kernel already extracted: drop the leftover KDK .dmg (~1.2 GB) to keep the 40 GB gate comfortable.
       try { for (const f of fs.readdirSync(kdkDir)) if (f.endsWith('.dmg')) { fs.unlinkSync(path.join(kdkDir, f)); log(`Deleted leftover KDK .dmg (${f}) to reclaim space.`); } } catch {}
+    }
+    // If kernel exists only in legacy mismatched dir, point config at it by symlink/copy path compatibility.
+    if (!fs.existsSync(kernel) && fs.existsSync(legacyKernel)) {
+      try { fs.mkdirSync(path.dirname(kernel), { recursive: true }); fs.symlinkSync(legacyKernel, kernel); log(`Linked legacy KDK path to ${kernel}`); } catch {}
     }
 
     // Lockfile refresh + low-memory patches in the working copy
@@ -666,7 +778,11 @@ async function startFlow(cfg) {
     cleanupBoth(cfg);
     return finishOk(cfg, image);
   } catch (e) {
-    return { ok: false, error: e.message || String(e) };
+    const msg = e && e.message ? e.message : String(e);
+    log('FAILED: ' + msg);
+    return { ok: false, error: msg };
+  } finally {
+    flowRunning = false;
   }
 }
 
