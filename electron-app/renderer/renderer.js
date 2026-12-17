@@ -433,7 +433,7 @@ function applyUiPrefs() {
   else { r.setProperty('--subtext', subtextColor(d.subtextDark)); const mv = Math.max(10, Math.round(190 - d.textDark * 1.8)); r.setProperty('--main-text', `rgb(${mv},${mv},${mv + 3})`); }
   document.querySelectorAll('[data-theme-mode]').forEach((b) => b.classList.toggle('active', b.dataset.themeMode === (d.themeMode || 'auto')));
   const bg = document.getElementById('bg');
-  if (bg) { const want = darkMode ? '../assets/ggd.jpg' : '../assets/gg.jpg'; if (bg.dataset.theme !== theme) { bg.dataset.theme = theme; bg.src = want; } bg.style.display = ''; }
+  if (bg) { const want = '../assets/wall.png'; if (bg.dataset.theme !== theme) { bg.dataset.theme = theme; bg.src = want; } bg.style.display = ''; }
   if ($('accentSel')) $('accentSel').value = d.accent;
   if ($('animSw')) $('animSw').checked = d.animations !== false;
   setSlider('uiBlurRange', d.blurPx); setVal('uiBlurVal', d.blurPx + 'px');
