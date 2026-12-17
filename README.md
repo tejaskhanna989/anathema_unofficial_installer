@@ -1,4 +1,4 @@
-# Anathema Unofficial Linux Installer
+# Chandramahira Flasher
 
 Unofficial Linux app that prepares an Anathema macOS 27 (Golden Gate) boot USB.
 
@@ -15,7 +15,7 @@ chmod +x Anathema-Unofficial-Linux-Installer-x86_64.AppImage
 
 Then just follow the one-button flow in the app:
 
-1. It works only in `~/linux-anathema` (fixed folder, shown in the app).
+1. It works only in `~/Chandramahira` (fixed folder, shown in the app).
 2. Optionally select your `InstallAssistant.pkg` or `SharedSupport.dmg`, or let the app download the pkg for you (18,036,135,133 B ≈ 16.8 GiB / ~18 GB; extracted `SharedSupport.dmg` is 18,021,366,445 B ≈ 16.8 GiB).
 3. Build the loader locally, choose your USB, type the disk name twice to confirm.
 4. It builds the userland locally, flashes the pendrive, cleans up, and sanity-checks the result in QEMU.
@@ -25,8 +25,8 @@ Then just follow the one-button flow in the app:
 - **RAM: 8 GB minimum** (low-memory extractor; verified end-to-end on a 7.7 GB machine)**, 16 GB+ recommended**
 - Linux x86_64 (or arm64) via the AppImage releases (Electron bundled); host needs Python 3, git, Rust/Cargo, clang, zstd, make, **full QEMU** (`qemu-system-x86_64` + OVMF — `qemu-img` alone is not enough for the check): Arch `qemu-full edk2-ovmf`, Debian/Ubuntu `qemu-system-x86 ovmf qemu-utils`
 - Internet for the Apple downloads (pkg ~18 GB, KDK ~1.3 GB)
-- **≥40 GB free to start; 50–55 GB minimum to finish with Low Storage Mode on** (default; stages cryptexes/AOT/payload on the USB and streams the root tar), **80 GB+ recommended** disk in `~/linux-anathema` (stock pipeline peak ~75 GB)
-- **USB drive: 16 GB minimum, 32 GB+ recommended** (a full installer with the ~28 GB APFS container will not fit on a 16 GB stick) — it will be erased
+- **≥40 GB free to start; 50–55 GB minimum to finish with Low Storage Mode on** (default; stages cryptexes/AOT/payload on the USB and streams the root tar), **80 GB+ recommended** disk in `~/Chandramahira` (stock pipeline peak ~75 GB)
+- **USB drive: 32 GB minimum** (a full installer with the ~28 GB APFS container will not fit on anything smaller) — it will be erased
 
 ## Hardware status
 

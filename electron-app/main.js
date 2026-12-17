@@ -4,7 +4,12 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const WORKDIR = path.join(os.homedir(), 'linux-anathema');
+const WORKDIR = path.join(os.homedir(), 'Chandramahira');
+function imageName(cfg) {
+  if (cfg && cfg.imageOnly) return 'chandramahira-usb-flash-ready.img';
+  if (cfg && cfg.mode === 'setup') return 'chandramahira-macos-setup-installer.img';
+  return 'chandramahira-usb-installer.img';
+}
 const OLD_CACHE = path.join(os.homedir(), '.cache', 'anathema');
 const PKG_URL = 'https://swcdn.apple.com/content/downloads/14/21/142-81311-A_95T7MUXHJI/cs1e1tighchvfvkr9nds7jeljkl08cf1e5/InstallAssistant.pkg';
 const SRC_TAR_DEFAULT = 'https://github.com/summythq/anathema/archive/refs/heads/main.tar.gz';
@@ -37,6 +42,50 @@ function human(n) {
   }
   return String(v);
 }
+
+function verifyBuiltImage(imagePath, expectApfs) {
+  // Refuse to report success for a broken image. Checks GPT + ESP FAT + APFS NXSB.
+  const py = `
+import sys, struct
+img=sys.argv[1]; expect_apfs=sys.argv[2]=='1'
+f=open(img,'rb')
+gpt=f.read(512*34)
+if gpt[512:520] != b'EFI PART':
+    print('not a GPT image'); sys.exit(2)
+part_lba=struct.unpack_from('<Q', gpt, 512+72)[0]
+part_count=struct.unpack_from('<I', gpt, 512+80)[0]
+part_size=struct.unpack_from('<I', gpt, 512+84)[0]
+table=gpt[part_lba*512:part_lba*512 + part_count*part_size]
+esp_ok=False; apfs_ok=False; apfs_seen=False
+for i in range(part_count):
+    e=table[i*part_size:(i+1)*part_size]
+    t=e[:16]
+    if all(b==0 for b in t): continue
+    start=struct.unpack_from('<Q', e, 32)[0]
+    # EFI system partition
+    if t[:4]==bytes.fromhex('28732ac1'):
+        f.seek(start*512); b=f.read(512)
+        esp_ok = (b[82:90].find(b'FAT')!=-1) or (b[3:11].find(b'MSDOS')!=-1)
+    # Apple APFS
+    if t[:4]==bytes.fromhex('ef57347c'):
+        apfs_seen=True
+        f.seek(start*512); b=f.read(4096)
+        apfs_ok = b.find(b'NXSB')!=-1
+        if not apfs_ok:
+            print('APFS partition present but NXSB superblock not found at partition start (image is broken/misplaced)'); sys.exit(3)
+if not esp_ok:
+    print('ESP partition missing or not FAT formatted'); sys.exit(4)
+if expect_apfs and not apfs_seen:
+    print('expected an APFS root partition but none found'); sys.exit(5)
+print('ok')
+`;
+  const r = spawnSync('python3', ['-c', py, imagePath, expectApfs ? '1' : '0'], { encoding: 'utf8' });
+  if (r.status !== 0) {
+    const msg = (r.stdout || r.stderr || '').trim() || `image verification failed (exit ${r.status})`;
+    throw new Error(`Built image failed verification: ${msg}`);
+  }
+  log('Image verified: GPT + ESP FAT' + (expectApfs ? ' + APFS superblock (NXSB) present.' : '.'));
+}
 function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
 function log(msg) {
   const s = String(msg);
@@ -46,11 +95,35 @@ function log(msg) {
 }
 function progress(pct, text, cap) { send('progress', { pct, text: text || `${pct.toFixed(1)}%`, cap }); }
 
+function sanitizeEnvForSystemCmd(env) {
+  // AppImage/Electron can inject bundled libc paths that break host binaries
+  // (e.g. host curl: "undefined symbol: __pointer_chk_guard, version GLIBC_PRIVATE").
+  for (const k of ['LD_LIBRARY_PATH', 'LD_PRELOAD']) {
+    if (!env[k]) continue;
+    const cleaned = env[k].split(path.delimiter).filter((p) => {
+      if (!p) return false;
+      if (p.startsWith('/tmp/.mount_')) return false;
+      if (process.env.APPDIR && p.startsWith(process.env.APPDIR)) return false;
+      return true;
+    }).join(path.delimiter);
+    if (cleaned) env[k] = cleaned; else delete env[k];
+  }
+}
+
 function run(cmd, args, opts = {}) {
   return new Promise((resolve) => {
     const env = { ...process.env, ...(opts.env || {}) };
-    if (bundledBinDir()) env.PATH = bundledBinDir() + path.delimiter + (env.PATH || '');
-    env.LD_LIBRARY_PATH = [path.join(path.dirname(bundledBinDir()), 'lib'), env.LD_LIBRARY_PATH || ''].join(path.delimiter);
+    const bbin = bundledBinDir();
+    const cmdPath = path.isAbsolute(cmd) ? cmd : (bbin ? path.join(bbin, cmd) : null);
+    const isBundled = !!(bbin && cmdPath && fs.existsSync(cmdPath) && cmdPath.startsWith(path.dirname(bbin) + path.sep));
+    if (isBundled) {
+      env.PATH = bbin + path.delimiter + (env.PATH || '');
+      const blib = path.join(path.dirname(bbin), 'lib');
+      env.LD_LIBRARY_PATH = [blib, env.LD_LIBRARY_PATH || ''].filter(Boolean).join(path.delimiter);
+    } else if (process.env.APPIMAGE || process.env.APPDIR || (env.LD_LIBRARY_PATH && env.LD_LIBRARY_PATH.includes('/tmp/.mount_'))) {
+      // Invoking a system/host command: do not leak bundled/AppImage libs into it.
+      sanitizeEnvForSystemCmd(env);
+    }
     const p = spawn(cmd, args, { cwd: opts.cwd || undefined, env, windowsHide: true });
     let buf = '';
     const onData = (d) => {
@@ -400,16 +473,19 @@ async function startFlow(cfg) {
       progress(50, '50.0% — preparing transfer flash…', 85);
       if (tp.toLowerCase().endsWith('.container.img')) {
         const efi = downloadedEfi() || bundledEfi() || await buildLoader(cfg);
-        const image = path.join(WORKDIR, 'anathema-usb-installer.img');
-        const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt', '--apfs', tp];
+        const image = path.join(WORKDIR, imageName(cfg));
+        const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt'];
+        if (cfg.mode !== 'setup') build.push('--apfs', tp);
         log('> ' + build.join(' '));
         let rc = await run(build[0], build.slice(1), { cwd: path.join(__dirname, '..') });
         if (rc !== 0) throw new Error(`Building image from transferred container failed (exit ${rc}). ${lastError}`);
+        verifyBuiltImage(image, cfg.mode !== 'setup');
         await flashImage(cfg, image, false);
       } else {
+        verifyBuiltImage(tp, false);
         await flashImage(cfg, tp, true);
       }
-      return finishOk(cfg, cfg.transferPath.toLowerCase().endsWith('.img') ? path.join(WORKDIR, 'anathema-usb-installer.img') : cfg.transferPath);
+      return finishOk(cfg, cfg.transferPath.toLowerCase().endsWith('.img') ? path.join(WORKDIR, imageName(cfg)) : cfg.transferPath);
     }
 
     // Source: pkg/dmg selection or download (renderer already asked permission).
@@ -453,11 +529,12 @@ async function startFlow(cfg) {
 
     if (cfg.bootOnly) {
       progress(40, '40.0% — building boot image only…', 85);
-      const image = path.join(WORKDIR, cfg.imageOnly ? 'anathema-usb-flash-ready.img' : 'anathema-usb-installer.img');
+      const image = path.join(WORKDIR, imageName(cfg));
       const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt'];
       log('> ' + build.join(' '));
       let rc = await run(build[0], build.slice(1), { cwd: path.join(__dirname, '..') });
       if (rc !== 0) throw new Error(`Building boot image failed (exit ${rc}). ${lastError}`);
+      verifyBuiltImage(image, false);
       if (cfg.imageOnly) {
         cleanupBoth(cfg);
         return finishOk(cfg, image);
@@ -466,10 +543,31 @@ async function startFlow(cfg) {
       return finishOk(cfg, image);
     }
 
-    // Storage gate (>40 GB) like the flow check.
+    // Setup USB mode: build a bootable Anathema USB that carries the macOS
+    // installer (SharedSupport.dmg) as payload — no preinstalled APFS root,
+    // no full userland build.
+    if (cfg.mode === 'setup') {
+      if (!fs.existsSync(workDmg)) throw new Error(`SharedSupport.dmg not found at ${workDmg}. Download/select the macOS installer first.`);
+      progress(40, '40.0% — building macOS Setup USB image…', 90);
+      const image = path.join(WORKDIR, imageName(cfg));
+      const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt', '--payload', workDmg];
+      log('> ' + build.join(' '));
+      const rc = await run(build[0], build.slice(1), { cwd: path.join(__dirname, '..') });
+      if (rc !== 0) throw new Error(`Building setup USB image failed (exit ${rc}). ${lastError}`);
+      verifyBuiltImage(image, false);
+      if (cfg.imageOnly) {
+        cleanupBoth(cfg);
+        return finishOk(cfg, image);
+      }
+      await flashImage(cfg, image, false);
+      return finishOk(cfg, image);
+    }
+
+    // Storage gate: >40 GB normally; Low Storage Mode only needs >24 GB.
+    const gateGb = cfg.lowDisk ? 24 : MIN_FREE_GB;
     const free = fs.statfsSync(WORKDIR).bavail * fs.statfsSync(WORKDIR).bsize;
-    log(`Free storage here: ${human(free)} (need > 40 GB)`);
-    if (free <= MIN_FREE_GB * 1024 ** 3) throw new Error(`Not enough free storage: need more than 40 GB, have ${human(free)}. Free space, then retry.`);
+    log(`Free storage here: ${human(free)} (need > ${gateGb} GB)`);
+    if (free <= gateGb * 1024 ** 3) throw new Error(`Not enough free storage: need more than ${gateGb} GB, have ${human(free)}. Free space, then retry.`);
 
     // Tools
     const needTools = ['cargo', 'clang', 'zstd', 'qemu-img', 'mmd', 'mcopy', 'mdir', 'mkfs.vfat'];
@@ -483,7 +581,7 @@ async function startFlow(cfg) {
     const src = await ensureOfficialSrc(cfg);
     const work = path.join(WORKDIR, 'm27pipe');
     const kdkDir = path.join(work, 'kdk');
-    const env = { ...process.env, WORK: work, M27_DMG: workDmg, KDK_DIR: kdkDir, DEBDIR: path.join(work, 'deb'), MIN_FREE_GB: cfg.lowDisk ? '24' : '50', SLIM_APPS: (cfg.slimApps || []).join(' '), SKIP_PREFLIGHT: cfg.skipPreflight ? '1' : '0', RUSTUP_TOOLCHAIN: '1.99.1', AOT_DIR: path.join(src, 'tools/m27/aot') };
+    const env = { ...process.env, WORK: work, M27_DMG: workDmg, KDK_DIR: kdkDir, DEBDIR: path.join(work, 'deb'), MIN_FREE_GB: (cfg.mode === 'setup' || cfg.lowDisk) ? '24' : '50', SLIM_APPS: (cfg.slimApps || []).join(' '), SKIP_PREFLIGHT: cfg.skipPreflight ? '1' : '0', RUSTUP_TOOLCHAIN: '1.99.1', AOT_DIR: path.join(src, 'tools/m27/aot') };
     const rtDir = path.join(work, 'prebuilt/rt');
     if (!['aot_rt.c.o', 'aot_abi.c.o', 'aot_x86.s.o', 'aot_cxx.cpp.o'].every((f) => fs.existsSync(path.join(rtDir, f)))) {
       let rtEnv = env;
@@ -544,24 +642,26 @@ async function startFlow(cfg) {
     // Flash (or image-only)
     const container = findRecursive(path.join(work, 'deb'), (p) => p.endsWith('.container.img'));
     if (cfg.imageOnly) {
-      const image = path.join(WORKDIR, 'anathema-usb-flash-ready.img');
+      const image = path.join(WORKDIR, 'chandramahira-usb-flash-ready.img');
       const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt'];
-      if (container) build.push('--apfs', container);
+      if (container && cfg.mode !== 'setup') build.push('--apfs', container);
       log('Image-only mode — building image file, no USB write:');
       log('> ' + build.join(' '));
       progress(85, '85.0% — building image file…', 95);
       const brc = await run(build[0], build.slice(1), { cwd: path.join(__dirname, '..') });
       if (brc !== 0) throw new Error(`Building image failed (exit ${brc}). ${lastError}`);
+      verifyBuiltImage(image, !!(container && cfg.mode !== 'setup'));
       cleanupBoth(cfg);
       return finishOk(cfg, image);
     }
-    const image = path.join(WORKDIR, 'anathema-usb-installer.img');
+    const image = path.join(WORKDIR, imageName(cfg));
     const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt'];
-    if (container) build.push('--apfs', container);
+    if (container && cfg.mode !== 'setup') build.push('--apfs', container);
     log('> ' + build.join(' '));
     progress(85, '85.0% — creating installer image…', 95);
     const brc = await run(build[0], build.slice(1), { cwd: path.join(__dirname, '..') });
     if (brc !== 0) throw new Error(`Creating installer image failed (exit ${brc}). ${lastError}`);
+    verifyBuiltImage(image, !!(container && cfg.mode !== 'setup'));
     await flashImage(cfg, image, false);
     cleanupBoth(cfg);
     return finishOk(cfg, image);
@@ -625,7 +725,7 @@ async function finishOk(cfg, image) {
 function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 860, frame: false, backgroundColor: '#20242e',
-    title: 'Anathema Unofficial Linux Installer',
+    title: 'Chandramahira Flasher',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   win.loadFile(path.join(__dirname, 'renderer/index.html'));

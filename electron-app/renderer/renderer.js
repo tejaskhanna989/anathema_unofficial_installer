@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-let WORKDIR = '~/linux-anathema';
+let WORKDIR = '~/Chandramahira';
 let step = 0;
 let disks = [];
 let selectedDisk = null;
@@ -13,13 +13,14 @@ let progressPct = 0;
 let stageCap = 100;
 let flashTimer = null;
 let lastCfg = null;
+let selectedMode = 'preinstalled';
 
 function showPage(i) {
-  step = Math.max(0, Math.min(5, i));
+  step = Math.max(0, Math.min(6, i));
   document.querySelectorAll('.page').forEach((el) => el.classList.toggle('active', Number(el.dataset.page) === step));
   $('backBtn').style.visibility = step > 0 ? 'visible' : 'hidden';
   $('skipBtn').style.visibility = step < 2 ? 'visible' : 'hidden';
-  $('nextBtn').style.visibility = step < 5 ? 'visible' : 'hidden';
+  $('nextBtn').style.visibility = step < 6 ? 'visible' : 'hidden';
 }
 function setProgress(pct, text) {
   progressPct = Math.max(0, Math.min(100, pct));
@@ -86,7 +87,7 @@ async function askTypeConfirm(title, expected) {
 function updateSelectedLabel() {
   const el = $('selectedLabel');
   if ($('imageOnlySw') && $('imageOnlySw').checked) {
-    el.textContent = 'Image-only mode: no USB needed — output is ~/linux-anathema/anathema-usb-flash-ready.img';
+    el.textContent = 'Image-only mode: no USB needed — output is ~/Chandramahira/chandramahira-usb-flash-ready.img';
     el.style.color = '';
     el.style.fontWeight = '600';
     const info0 = $('usbInfoLabel');
@@ -113,7 +114,7 @@ async function refreshDisks() {
   const list = $('diskList');
   list.innerHTML = '';
   if (!disks.length) {
-    list.innerHTML = '<div class="row"><div><div class="row-title">No USB drive detected</div><div class="row-sub">Plug in a 16 GB+ USB drive, then click Refresh.</div></div></div>';
+    list.innerHTML = '<div class="row"><div><div class="row-title">No USB drive detected</div><div class="row-sub">Plug in a 32 GB+ USB drive, then click Refresh.</div></div></div>';
     selectedDisk = null;
   } else {
     const usable = disks.filter((d) => !d.mounts.length);
@@ -150,7 +151,7 @@ async function proceedUsb() {
   }
   await refreshDisks();
   const d = selectedDisk;
-  if (!d) { await showModal({ title: 'No USB selected', text: 'Plug in a USB drive (16 GB+) and select it above.', okLabel: 'OK', cancelLabel: 'Cancel' }); return false; }
+  if (!d) { await showModal({ title: 'No USB selected', text: 'Plug in a USB drive (32 GB+) and select it above.', okLabel: 'OK', cancelLabel: 'Cancel' }); return false; }
   if (d.mounts.length) { await showModal({ title: 'USB is mounted', text: `USB ${d.path} is mounted at ${d.mounts.join(', ')}. Unmount it (button below / drive menu), then retry.`, okLabel: 'OK', cancelLabel: 'Cancel' }); return false; }
   if ($('drySw') && $('drySw').checked) {
     appendLog('Dry run: skipping typed flash confirmation (nothing will be erased).');
@@ -190,6 +191,7 @@ function collectCfg() {
     threadsCap: Number($('threadsSel').value),
     cacheChunks: Number($('cacheSel').value),
     usb: selectedDisk ? { name: selectedDisk.name, path: selectedDisk.path } : null,
+    mode: selectedMode,
   };
 }
 
@@ -197,7 +199,7 @@ async function runFlow() {
   const cfg = collectCfg();
   lastCfg = cfg;
   setRunning(true);
-  showPage(5);
+  showPage(6);
   setProgress(1, 'Setting up…');
   const res = await window.api.startFlow(cfg);
   setRunning(false);
@@ -227,7 +229,8 @@ async function cardNext() {
     return;
   }
   if (step === 3) { showPage(4); return; }
-  if (step === 4) {
+  if (step === 4) { showPage(5); return; }
+  if (step === 5) {
     const ok = await proceedUsb();
     if (ok && await ensureSourcePermission()) runFlow();
   }
@@ -273,6 +276,21 @@ $('imageOnlySw').addEventListener('change', () => {
   $('diskList').classList.toggle('usb-dim', $('imageOnlySw').checked);
   updateSelectedLabel();
 });
+function applyModeVisibility() {
+  const row = $('bootonlyRow');
+  if (row) row.style.display = ($('modeSetup') && $('modeSetup').checked) ? 'none' : '';
+}
+function selectMode(mode) {
+  selectedMode = mode;
+  const pre = $('modePreinstalled');
+  const setup = $('modeSetup');
+  if (pre) pre.checked = (mode === 'preinstalled');
+  if (setup) setup.checked = (mode === 'setup');
+  applyModeVisibility();
+}
+$('modePreinstalled').addEventListener('change', () => selectMode('preinstalled'));
+$('modeSetup').addEventListener('change', () => selectMode('setup'));
+applyModeVisibility();
 $('refreshBtn').addEventListener('click', refreshDisks);
 $('unmountBtn').addEventListener('click', async () => {
   if (!selectedDisk) { await showModal({ title: 'No drive selected', text: 'Select a USB drive first.', okLabel: 'OK', cancelLabel: 'Cancel' }); return; }
@@ -311,7 +329,7 @@ $('ejectBtn').addEventListener('click', async () => {
   appendLog(code === 0 ? 'Drive ejected: ' + selectedDisk.path : `Eject failed (exit ${code}) — try Unmount drive on the USB step first.`);
 });
 $('cleanCacheBtn').addEventListener('click', async () => {
-  const ok = await showModal({ title: 'Clean cache?', text: 'Delete everything in ~/linux-anathema except SharedSupport.dmg?', okLabel: 'Clean cache', cancelLabel: 'Cancel', okClass: 'primary' });
+  const ok = await showModal({ title: 'Clean cache?', text: 'Delete everything in ~/Chandramahira except SharedSupport.dmg?', okLabel: 'Clean cache', cancelLabel: 'Cancel', okClass: 'primary' });
   if (!ok) return;
   const r = await window.api.cleanCache(WORKDIR);
   appendLog(`Cache cleaned: ${r.count} item(s), ~${(r.freed / 1e9).toFixed(1)} GB freed (SharedSupport.dmg kept).`);
@@ -368,7 +386,7 @@ function startFlash() {
 function stopFlash() { if (flashTimer) { clearInterval(flashTimer); flashTimer = null; } $('banner').classList.remove('warn-b'); }
 window.__confirmMode = 'twice';
 // ---- Personalisation prefs: theme (light/dark/auto), glass/blur sliders, persisted ----
-const UI_DEFAULTS = { blurPx: 28, glassPct: 52, glassBlurPx: 30, glassSatPct: 170, subtextDark: 62, textDark: 88, borderPct: 60, panelRadiusPx: 18, inputRadiusPx: 8, cardWidthPx: 800, densityPct: 100, logFsPx: 12, animSpeedPct: 100, cardRadiusPx: 28, btnRadiusPx: 40, shadowPct: 28, brightPct: 96, fontPct: 100, groupPct: null, accent: '#0a84ff', themeMode: 'auto', animations: true };
+const UI_DEFAULTS = { blurPx: 28, glassPct: 52, glassBlurPx: 30, glassSatPct: 170, subtextDark: 62, textDark: 88, borderPct: 60, panelRadiusPx: 18, inputRadiusPx: 8, cardWidthPx: 800, densityPct: 100, logFsPx: 12, animSpeedPct: 100, cardRadiusPx: 28, btnRadiusPx: 40, shadowPct: 28, brightPct: 96, fontPct: 100, groupPct: null, accent: '#0a84ff', themeMode: 'auto', animations: true, glassMelt: 150 };
 let uiPrefs = { ...UI_DEFAULTS };
 try { const stored = JSON.parse(localStorage.getItem('anathema.ui.prefs') || '{}'); uiPrefs = { ...UI_DEFAULTS, ...stored }; } catch {}
 // migrate old select-based prefs (blur: "28px", glassAlpha: 0.52)
@@ -415,13 +433,14 @@ function applyUiPrefs() {
   else { r.setProperty('--subtext', subtextColor(d.subtextDark)); const mv = Math.max(10, Math.round(190 - d.textDark * 1.8)); r.setProperty('--main-text', `rgb(${mv},${mv},${mv + 3})`); }
   document.querySelectorAll('[data-theme-mode]').forEach((b) => b.classList.toggle('active', b.dataset.themeMode === (d.themeMode || 'auto')));
   const bg = document.getElementById('bg');
-  if (bg) { const want = darkMode ? '../assets/ggd.jpg' : '../assets/gg.jpg'; if (bg.dataset.theme !== theme) { bg.dataset.theme = theme; bg.src = want; } bg.style.display = ''; }
+  if (bg) { const want = '../assets/wall.png'; if (bg.dataset.theme !== theme) { bg.dataset.theme = theme; bg.src = want; } bg.style.display = ''; }
   if ($('accentSel')) $('accentSel').value = d.accent;
   if ($('animSw')) $('animSw').checked = d.animations !== false;
   setSlider('uiBlurRange', d.blurPx); setVal('uiBlurVal', d.blurPx + 'px');
   setSlider('uiGlassRange', d.glassPct); setVal('uiGlassVal', d.glassPct + '%');
   setSlider('uiGlassBlurRange', d.glassBlurPx); setVal('uiGlassBlurVal', d.glassBlurPx + 'px');
   setSlider('uiGlassSatRange', d.glassSatPct); setVal('uiGlassSatVal', d.glassSatPct + '%');
+  setSlider('uiGlassMeltRange', d.glassMelt); setVal('uiGlassMeltVal', d.glassMelt + '%');
   setSlider('uiSubtextRange', d.subtextDark); setVal('uiSubtextVal', d.subtextDark + '%');
   setSlider('uiRadiusRange', d.cardRadiusPx); setVal('uiRadiusVal', d.cardRadiusPx + 'px');
   setSlider('uiBtnRadiusRange', d.btnRadiusPx); setVal('uiBtnRadiusVal', d.btnRadiusPx >= 40 ? 'pill' : d.btnRadiusPx + 'px');
@@ -448,6 +467,7 @@ bindSlider('uiBlurRange', 'blurPx');
 bindSlider('uiGlassRange', 'glassPct');
 bindSlider('uiGlassBlurRange', 'glassBlurPx');
 bindSlider('uiGlassSatRange', 'glassSatPct');
+bindSlider('uiGlassMeltRange', 'glassMelt');
 bindSlider('uiSubtextRange', 'subtextDark');
 bindSlider('uiRadiusRange', 'cardRadiusPx');
 bindSlider('uiBtnRadiusRange', 'btnRadiusPx');
@@ -473,13 +493,33 @@ bindSlider('uiLogFsRange', 'logFsPx');
 bindSlider('uiAnimSpeedRange', 'animSpeedPct');
 if ($('accentColor')) $('accentColor').addEventListener('input', (e) => { uiPrefs.accent = e.target.value; applyUiPrefs(); saveUiPrefs(); });
 const GLASS_PRESETS = {
-  clear: { glassPct: 28, glassBlurPx: 18, glassSatPct: 140, groupPct: 20 },
-  balanced: { glassPct: 52, glassBlurPx: 30, glassSatPct: 170, groupPct: null },
-  frosted: { glassPct: 74, glassBlurPx: 40, glassSatPct: 180, groupPct: 64 },
   solid: { glassPct: 96, glassBlurPx: 30, glassSatPct: 120, groupPct: 90 },
+  frostedGlass: { glassPct: 40, glassBlurPx: 20, glassSatPct: 150, groupPct: null },
+  mica: { glassPct: 60, glassBlurPx: 25, glassSatPct: 160, groupPct: null },
+  appleLiquidGlass: { glassPct: 85, glassBlurPx: 45, glassSatPct: 200, groupPct: null, glassMelt: 150 },
 };
+const GLASS_PRESET_OPTS = {
+  solid: [],
+  frostedGlass: ['uiGlassBlurRange'],
+  mica: ['uiGlassRange'],
+  appleLiquidGlass: ['uiBlurRange', 'uiGlassRange', 'uiGlassBlurRange', 'uiGlassSatRange', 'uiGlassMeltRange'],
+};
+function applyGlassPreset(presetKey) {
+  const pr = GLASS_PRESETS[presetKey];
+  if (!pr) return;
+  Object.assign(uiPrefs, pr);
+  if (uiPrefs.glassMelt == null) uiPrefs.glassMelt = 150;
+  applyUiPrefs();
+  saveUiPrefs();
+  const opts = GLASS_PRESET_OPTS[presetKey] || [];
+  document.querySelectorAll('.glass-opt').forEach((row) => {
+    const input = row.querySelector('input');
+    if (!input) return;
+    row.style.display = opts.includes(input.id) ? '' : 'none';
+  });
+}
 document.querySelectorAll('[data-preset]').forEach((btn) => {
-  btn.addEventListener('click', () => { const pr = GLASS_PRESETS[btn.dataset.preset]; if (pr) { Object.assign(uiPrefs, pr); applyUiPrefs(); saveUiPrefs(); appendLog('Glass preset applied: ' + btn.dataset.preset + '.'); } });
+  btn.addEventListener('click', () => { applyGlassPreset(btn.dataset.preset); appendLog('Glass preset applied: ' + btn.dataset.preset + '.'); });
 });
 $('uiResetBtn').addEventListener('click', async () => {
   const ok = await showModal({ title: 'Reset UI customisation?', text: 'Restore all Personalisation values to defaults (real Settings like build/flash options are untouched).', okLabel: 'Reset UI', cancelLabel: 'Cancel' });

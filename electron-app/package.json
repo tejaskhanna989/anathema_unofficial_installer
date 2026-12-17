@@ -1,9 +1,9 @@
 {
-  "name": "anathema-unofficial-linux-installer",
-  "version": "1.4.0",
-  "description": "Anathema Unofficial Linux Installer — downloads, builds locally, flashes USB",
+  "name": "chandramahira-flasher",
+  "version": "1.5.6",
+  "description": "Chandramahira Flasher \u2014 downloads, builds locally, flashes USB",
   "main": "main.js",
-  "author": "Anathema Unofficial Linux Installer contributors",
+  "author": "Chandramahira Flasher contributors",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
@@ -11,7 +11,7 @@
   },
   "build": {
     "appId": "org.anathema.Installer",
-    "productName": "Anathema Unofficial Linux Installer",
+    "productName": "Chandramahira Flasher",
     "files": [
       "main.js",
       "preload.js",
@@ -36,10 +36,19 @@
       "target": "AppImage",
       "category": "Utility",
       "icon": "assets/icon.png"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "tejaskhanna989",
+      "repo": "chandramahira"
     }
   },
   "devDependencies": {
     "electron": "^43.1.1",
     "electron-builder": "^26.18.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tejaskhanna989/chandramahira.git"
   }
 }
