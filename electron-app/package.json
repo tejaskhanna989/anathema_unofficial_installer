@@ -1,6 +1,6 @@
 {
   "name": "chandramahira-flasher",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Chandramahira Flasher \u2014 downloads, builds locally, flashes USB",
   "main": "main.js",
   "author": "Chandramahira Flasher contributors",

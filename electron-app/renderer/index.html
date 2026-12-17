@@ -138,7 +138,7 @@
         <div class="row"><div><div class="row-title">Clean cache</div><div class="row-sub">Deletes everything except SharedSupport.dmg.</div></div><button id="cleanCacheBtn" class="pill-btn">Clean…</button></div>
       </div>
       <div class="group"><div class="group-title">Logs</div>
-        <div class="row"><div class="row-title">Log</div><div class="btn-row" style="margin-top:0"><button id="logPauseBtn" class="pill-btn">Pause</button><button id="copyLogBtn" class="pill-btn">Copy</button><button id="saveLogBtn" class="pill-btn">Save…</button></div></div>
+        <div class="row"><div class="row-title">Log</div><div class="btn-row" style="margin-top:0"><button id="logPauseBtn" class="pill-btn">Pause</button><button id="copyLogBtn" class="pill-btn">Copy log</button><button id="saveLogBtn" class="pill-btn">Save…</button></div></div>
         <label class="row switch-row"><div><div class="row-title">Verbose logs</div><div class="row-sub">Show every build command. Off hides the noise.</div></div><input type="checkbox" id="verboseSw" checked></label>
         <label class="row switch-row"><div><div class="row-title">Close app when done</div><div class="row-sub">Quits automatically after a successful build.</div></div><input type="checkbox" id="autocloseSw"></label>
       </div>
@@ -200,7 +200,8 @@
     <h3 id="modalTitle">Confirm</h3>
     <p id="modalText" class="body"></p>
     <input id="modalInput" class="text-input hidden" placeholder="">
-    <div class="center-row">
+    <div class="center-row" style="gap:10px; display:flex; justify-content:flex-end; align-items:center;">
+      <button id="modalCopyLog" class="pill-btn" style="margin-right:auto;">Copy log</button>
       <button id="modalCancel" class="pill-btn">Cancel</button>
       <button id="modalOk" class="pill-btn primary">OK</button>
     </div>

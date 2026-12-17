@@ -82,7 +82,9 @@ jobs:
           - Auto-install missing build tools (clang/zstd/qemu-img/mtools/dosfstools/rustup) when enabled (default: ON, Recommended).
           - Auto-install/check Rust toolchain 1.99.1 (fixes \`toolchain '1.99.1-...' is not installed\`).
           - Detect pinned KDK build from source (fixes hardcoded KDK build mismatch / no pinned KDK errors).
+          - Patch source before KDK fetch/build (fixes retarget ordering / no pinned KDK).
           - Log failures to the black log box and prevent overlapping duplicate runs.
+          - Add visible **Copy log** button in error dialogs and on the progress page.
 
           ### Notes
           - \"A Setup USB\" mode is **NEW/UNTESTED**.

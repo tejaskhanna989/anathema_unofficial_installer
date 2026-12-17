@@ -72,6 +72,16 @@ $('modalCancel').addEventListener('click', () => {
   const r = modalResolve; modalResolve = null;
   if (r) r(false);
 });
+$('modalCopyLog').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(($('logView') ? $('logView').textContent : '') || '');
+    $('modalCopyLog').textContent = 'Copied!';
+    setTimeout(() => { const b=$('modalCopyLog'); if(b) b.textContent='Copy log'; }, 1200);
+  } catch (e) {
+    $('modalCopyLog').textContent = 'Copy failed';
+    setTimeout(() => { const b=$('modalCopyLog'); if(b) b.textContent='Copy log'; }, 1200);
+  }
+});
 async function askPermission(title, text, okLabel = 'Allow') {
   return showModal({ title, text, okLabel, cancelLabel: 'Cancel' });
 }
