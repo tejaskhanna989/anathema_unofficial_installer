@@ -95,11 +95,35 @@ function log(msg) {
 }
 function progress(pct, text, cap) { send('progress', { pct, text: text || `${pct.toFixed(1)}%`, cap }); }
 
+function sanitizeEnvForSystemCmd(env) {
+  // AppImage/Electron can inject bundled libc paths that break host binaries
+  // (e.g. host curl: "undefined symbol: __pointer_chk_guard, version GLIBC_PRIVATE").
+  for (const k of ['LD_LIBRARY_PATH', 'LD_PRELOAD']) {
+    if (!env[k]) continue;
+    const cleaned = env[k].split(path.delimiter).filter((p) => {
+      if (!p) return false;
+      if (p.startsWith('/tmp/.mount_')) return false;
+      if (process.env.APPDIR && p.startsWith(process.env.APPDIR)) return false;
+      return true;
+    }).join(path.delimiter);
+    if (cleaned) env[k] = cleaned; else delete env[k];
+  }
+}
+
 function run(cmd, args, opts = {}) {
   return new Promise((resolve) => {
     const env = { ...process.env, ...(opts.env || {}) };
-    if (bundledBinDir()) env.PATH = bundledBinDir() + path.delimiter + (env.PATH || '');
-    env.LD_LIBRARY_PATH = [path.join(path.dirname(bundledBinDir()), 'lib'), env.LD_LIBRARY_PATH || ''].join(path.delimiter);
+    const bbin = bundledBinDir();
+    const cmdPath = path.isAbsolute(cmd) ? cmd : (bbin ? path.join(bbin, cmd) : null);
+    const isBundled = !!(bbin && cmdPath && fs.existsSync(cmdPath) && cmdPath.startsWith(path.dirname(bbin) + path.sep));
+    if (isBundled) {
+      env.PATH = bbin + path.delimiter + (env.PATH || '');
+      const blib = path.join(path.dirname(bbin), 'lib');
+      env.LD_LIBRARY_PATH = [blib, env.LD_LIBRARY_PATH || ''].filter(Boolean).join(path.delimiter);
+    } else if (process.env.APPIMAGE || process.env.APPDIR || (env.LD_LIBRARY_PATH && env.LD_LIBRARY_PATH.includes('/tmp/.mount_'))) {
+      // Invoking a system/host command: do not leak bundled/AppImage libs into it.
+      sanitizeEnvForSystemCmd(env);
+    }
     const p = spawn(cmd, args, { cwd: opts.cwd || undefined, env, windowsHide: true });
     let buf = '';
     const onData = (d) => {
