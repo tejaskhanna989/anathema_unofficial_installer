@@ -675,6 +675,8 @@ async function startFlow(cfg) {
 
     // Official sources + runtime objects + KDK
     const src = await ensureOfficialSrc(cfg);
+    // Patch working copy BEFORE building/fetching KDK so pin/target retargets apply.
+    patchWorkingCopy(src, cfg);
     const work = path.join(WORKDIR, 'm27pipe');
     const kdkDir = path.join(work, 'kdk');
     const env = { ...process.env, WORK: work, M27_DMG: workDmg, KDK_DIR: kdkDir, DEBDIR: path.join(work, 'deb'), MIN_FREE_GB: (cfg.mode === 'setup' || cfg.lowDisk) ? '24' : '50', SLIM_APPS: (cfg.slimApps || []).join(' '), SKIP_PREFLIGHT: cfg.skipPreflight ? '1' : '0', RUSTUP_TOOLCHAIN: '1.99.1', AOT_DIR: path.join(src, 'tools/m27/aot') };
@@ -730,13 +732,12 @@ async function startFlow(cfg) {
       try { fs.mkdirSync(path.dirname(kernel), { recursive: true }); fs.symlinkSync(legacyKernel, kernel); log(`Linked legacy KDK path to ${kernel}`); } catch {}
     }
 
-    // Lockfile refresh + low-memory patches in the working copy
+    // Lockfile refresh in the working copy
     const m27srcManifest = path.join(src, 'tools/m27/r273/pipeline/portable/m27src/Cargo.toml');
     if (fs.existsSync(m27srcManifest)) {
       log('Refreshing m27src lockfile in working copy…');
       await run('cargo', ['+1.99.1', 'generate-lockfile', '--manifest-path', m27srcManifest], { cwd: src, env });
     }
-    patchWorkingCopy(src, cfg);
     if (cfg.lowDisk) { cleanupTightDisk(work); setupUsbStaging(work, cfg); }
 
     // Pipeline from official source tree (wrapper copied in; bundled copy cannot resolve crates/ paths)
