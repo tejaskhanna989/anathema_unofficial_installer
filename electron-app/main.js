@@ -4,11 +4,11 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const WORKDIR = path.join(os.homedir(), 'linux-anathema');
+const WORKDIR = path.join(os.homedir(), 'Chandramahira');
 function imageName(cfg) {
-  if (cfg && cfg.imageOnly) return 'anathema-usb-flash-ready.img';
-  if (cfg && cfg.mode === 'setup') return 'anathema-unofficial-macos-installer.img';
-  return 'anathema-usb-installer.img';
+  if (cfg && cfg.imageOnly) return 'chandramahira-usb-flash-ready.img';
+  if (cfg && cfg.mode === 'setup') return 'chandramahira-macos-setup-installer.img';
+  return 'chandramahira-usb-installer.img';
 }
 const OLD_CACHE = path.join(os.homedir(), '.cache', 'anathema');
 const PKG_URL = 'https://swcdn.apple.com/content/downloads/14/21/142-81311-A_95T7MUXHJI/cs1e1tighchvfvkr9nds7jeljkl08cf1e5/InstallAssistant.pkg';
@@ -618,7 +618,7 @@ async function startFlow(cfg) {
     // Flash (or image-only)
     const container = findRecursive(path.join(work, 'deb'), (p) => p.endsWith('.container.img'));
     if (cfg.imageOnly) {
-      const image = path.join(WORKDIR, 'anathema-usb-flash-ready.img');
+      const image = path.join(WORKDIR, 'chandramahira-usb-flash-ready.img');
       const build = [...cliCmd(), '--efi', efi, '--out', image, '--cache', WORKDIR, '--setup-boot', '--mode', 'gpt'];
       if (container && cfg.mode !== 'setup') build.push('--apfs', container);
       log('Image-only mode — building image file, no USB write:');

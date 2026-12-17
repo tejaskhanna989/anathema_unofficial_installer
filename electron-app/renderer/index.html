@@ -35,8 +35,8 @@
       <h2>Do you want…?</h2>
       <p class="body">Choose what the USB should contain.</p>
       <div class="group">
-        <label class="row switch-row"><div><div class="row-title">A Pre-Installed USB</div><div class="row-sub">Full macOS 27.3 with the system preinstalled; boots to the desktop. Output: anathema-usb-installer.img.</div></div><input type="checkbox" id="modePreinstalled" checked></label>
-        <label class="row switch-row"><div><div class="row-title">A Setup USB</div><div class="row-sub">macOS Installer only: boot files + macOS installer payload, no preinstalled root. Output: anathema-unofficial-macos-installer.img.</div></div><input type="checkbox" id="modeSetup"></label>
+        <label class="row switch-row"><div><div class="row-title">A Pre-Installed USB</div><div class="row-sub">Full macOS 27.3 with the system preinstalled; boots to the desktop. Output: chandramahira-usb-installer.img.</div></div><input type="checkbox" id="modePreinstalled" checked></label>
+        <label class="row switch-row"><div><div class="row-title">A Setup USB</div><div class="row-sub">macOS Installer only: boot files + macOS installer payload, no preinstalled root. Output: chandramahira-macos-setup-installer.img.</div></div><input type="checkbox" id="modeSetup"></label>
       </div>
     </section>
 
@@ -45,7 +45,7 @@
       <h2>Choose Your Installer Source</h2>
       <p class="body">Select a macOS installer file below, or let the app download it for you.</p>
       <div class="group">
-        <div class="row"><div><div class="row-title">Working folder (always)</div><div class="row-sub" id="workdirLabel">~/linux-anathema</div></div></div>
+        <div class="row"><div><div class="row-title">Working folder (always)</div><div class="row-sub" id="workdirLabel">~/Chandramahira</div></div></div>
         <div class="row"><div><div class="row-title">macOS installer file (.pkg / SharedSupport.dmg)</div><div class="row-sub" id="pkgLabel">Not selected — the app will download it when you allow.</div></div><button id="selectPkgBtn" class="pill-btn">Select .pkg / .dmg…</button></div>
       </div>
     </section>
@@ -92,7 +92,7 @@
         <button id="refreshBtn" class="pill-btn">Refresh drives</button>
         <button id="unmountBtn" class="pill-btn">Unmount drive</button>
       </div>
-      <label class="row switch-row" style="margin-top:10px"><div><div class="row-title">Make image only — don’t flash</div><div class="row-sub">Builds ~/linux-anathema/anathema-usb-flash-ready.img and stops. Transfer that file to the other PC to flash there.</div></div><input type="checkbox" id="imageOnlySw"></label>
+      <label class="row switch-row" style="margin-top:10px"><div><div class="row-title">Make image only — don’t flash</div><div class="row-sub">Builds ~/Chandramahira/chandramahira-usb-flash-ready.img and stops. Transfer that file to the other PC to flash there.</div></div><input type="checkbox" id="imageOnlySw"></label>
     </section>
 
     <section class="page" data-page="5">
@@ -134,7 +134,7 @@
         <label class="row switch-row"><div><div class="row-title">Verify after writing</div><div class="row-sub">Checks the USB right after flashing.</div></div><input type="checkbox" id="verifySw" checked></label>
       </div>
       <div class="group"><div class="group-title">Files</div>
-        <div class="row"><div><div class="row-title">Working folder</div><div class="row-sub" id="folderLabel">~/linux-anathema</div><div class="row-sub" id="storageLabel">—</div></div><button id="openFolderBtn" class="pill-btn">Open</button></div>
+        <div class="row"><div><div class="row-title">Working folder</div><div class="row-sub" id="folderLabel">~/Chandramahira</div><div class="row-sub" id="storageLabel">—</div></div><button id="openFolderBtn" class="pill-btn">Open</button></div>
         <div class="row"><div><div class="row-title">Clean cache</div><div class="row-sub">Deletes everything except SharedSupport.dmg.</div></div><button id="cleanCacheBtn" class="pill-btn">Clean…</button></div>
       </div>
       <div class="group"><div class="group-title">Logs</div>

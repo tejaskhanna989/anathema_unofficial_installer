@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-let WORKDIR = '~/linux-anathema';
+let WORKDIR = '~/Chandramahira';
 let step = 0;
 let disks = [];
 let selectedDisk = null;
@@ -87,7 +87,7 @@ async function askTypeConfirm(title, expected) {
 function updateSelectedLabel() {
   const el = $('selectedLabel');
   if ($('imageOnlySw') && $('imageOnlySw').checked) {
-    el.textContent = 'Image-only mode: no USB needed — output is ~/linux-anathema/anathema-usb-flash-ready.img';
+    el.textContent = 'Image-only mode: no USB needed — output is ~/Chandramahira/chandramahira-usb-flash-ready.img';
     el.style.color = '';
     el.style.fontWeight = '600';
     const info0 = $('usbInfoLabel');
@@ -329,7 +329,7 @@ $('ejectBtn').addEventListener('click', async () => {
   appendLog(code === 0 ? 'Drive ejected: ' + selectedDisk.path : `Eject failed (exit ${code}) — try Unmount drive on the USB step first.`);
 });
 $('cleanCacheBtn').addEventListener('click', async () => {
-  const ok = await showModal({ title: 'Clean cache?', text: 'Delete everything in ~/linux-anathema except SharedSupport.dmg?', okLabel: 'Clean cache', cancelLabel: 'Cancel', okClass: 'primary' });
+  const ok = await showModal({ title: 'Clean cache?', text: 'Delete everything in ~/Chandramahira except SharedSupport.dmg?', okLabel: 'Clean cache', cancelLabel: 'Cancel', okClass: 'primary' });
   if (!ok) return;
   const r = await window.api.cleanCache(WORKDIR);
   appendLog(`Cache cleaned: ${r.count} item(s), ~${(r.freed / 1e9).toFixed(1)} GB freed (SharedSupport.dmg kept).`);
