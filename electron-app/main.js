@@ -90,6 +90,8 @@ print('ok')
 function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
 function log(msg) {
   const s = String(msg);
+  // Drop curl progress-meter spam (thousands of lines for big downloads).
+  if (/^\s*%\s*Total/.test(s) || /^\s*Dload\s/.test(s) || /^\s*\d{1,3}\s+[\d.]+[KMGT]?\b.*\d+M?\s+\d{2}:\d{2}:\d{2}/.test(s)) return;
   const low = s.toLowerCase();
   if (low.includes('error') || low.includes('failed') || (low.includes('needs') && low.includes('free'))) lastError = s.trim();
   send('log', s);
@@ -117,8 +119,14 @@ function extraPathDirs() {
 }
 function ensurePath(env) {
   const parts = (env.PATH || '').split(path.delimiter).filter(Boolean);
-  for (const d of extraPathDirs()) if (!parts.includes(d)) parts.push(d);
-  env.PATH = parts.join(path.delimiter);
+  // ~/.cargo/bin first: rustup-managed cargo/rustup must win over apt's /usr/bin/cargo
+  // (apt cargo rejects `+toolchain` directives: "no such command: `+1.99.1`").
+  const ordered = [...extraPathDirs(), ...parts];
+  const seen = new Set();
+  const deduped = [];
+  for (const d of ordered) { if (d && !seen.has(d)) { seen.add(d); deduped.push(d); } }
+  // Keep original PATH order after the priority dirs, but cargo bin stays first.
+  env.PATH = deduped.join(path.delimiter);
   return env;
 }
 function whichTool(t) {
@@ -264,6 +272,23 @@ function sudoPrefix() {
   return process.getuid && process.getuid() !== 0 && which('pkexec') ? ['pkexec'] : [];
 }
 
+async function downloadFile(url, dest, label) {
+  const maxAttempts = 6;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const have = fs.existsSync(dest) ? fs.statSync(dest).size : 0;
+    log(`Downloading ${label} -> ${dest}${have ? ` (resuming from ${human(have)}, attempt ${attempt}/${maxAttempts})` : ` (attempt ${attempt}/${maxAttempts})`}…`);
+    const rc = await run('curl', ['-fL', '-C', '-', '--retry', '5', '--retry-delay', '5', '--retry-all-errors', '--connect-timeout', '30', '-o', dest, url]);
+    if (rc === 0) return;
+    if (lastError.includes('(33)')) {
+      log('Server does not support resume (curl 33) — restarting download from scratch.');
+      try { fs.unlinkSync(dest); } catch {}
+      continue;
+    }
+    if (attempt < maxAttempts) log(`Download interrupted (exit ${rc}) — will resume from where it stopped.`);
+  }
+  throw new Error(`Download failed after ${maxAttempts} attempts: ${url} (${lastError || ''})`);
+}
+
 async function ensureOfficialSrc(cfg) {
   const src = officialSrc();
   if (fs.existsSync(path.join(src, 'Cargo.toml'))) return src;
@@ -271,8 +296,8 @@ async function ensureOfficialSrc(cfg) {
   log(`Downloading official Anathema sources into working folder…`);
   const tarball = path.join(WORKDIR, 'anathema-main.tar.gz');
   fs.mkdirSync(WORKDIR, { recursive: true });
-  let rc = await run('curl', ['-fL', '-o', tarball, url]);
-  if (rc !== 0) throw new Error(`Official source download failed (exit ${rc}).`);
+  await downloadFile(url, tarball, 'official Anathema sources');
+  let rc = 0;
   const extractTo = path.join(WORKDIR, 'src-extract');
   fs.mkdirSync(extractTo, { recursive: true });
   rc = await run('tar', ['-xzf', tarball, '-C', extractTo]);
@@ -527,6 +552,11 @@ async function ensureToolchain(cfg) {
     await installMissingTools(['rustup']);
   }
   if (!whichTool('rustup')) {
+    log('Package rustup did not provide the rustup proxy — installing via official rustup script…');
+    const src2 = await run('bash', ['-lc', "curl --proto '\''=https'\'' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none"]);
+    if (src2 !== 0) throw new Error(`${msg} rustup install (script) failed (exit ${src2}). Install manually: \`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh\` then \`rustup toolchain install ${tool}\`.`);
+  }
+  if (!whichTool('rustup')) {
     throw new Error(`${msg} rustup is still not available. Install manually: \`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh\` then \`rustup toolchain install ${tool}\`.`);
   }
   log(`Installing Rust toolchain ${tool} via rustup (one-time, may take a few minutes)…`);
@@ -611,10 +641,9 @@ async function startFlow(cfg) {
     } else {
       const url = cfg.pkgUrl || PKG_URL;
       const dest = path.join(WORKDIR, 'InstallAssistant.pkg');
-      log(`Downloading ${url} -> ${dest} (this takes a while)…`);
+      log(`Downloading macOS installer (${url})…`);
       progress(5, 'Downloading macOS installer…', 30);
-      const rc = await run('curl', ['-fL', '-o', dest, url]);
-      if (rc !== 0) throw new Error(`Pkg download failed (exit ${rc}). ${lastError}`);
+      await downloadFile(url, dest, 'InstallAssistant.pkg');
       progress(30, '30.0% — unpacking…', 35);
       const xar = resPath('tools', 'm27', 'r273', 'pipeline', 'xar_member.py');
       const rc2 = await run('python3', [xar, dest, 'SharedSupport.dmg', '--out', workDmg]);
@@ -669,6 +698,7 @@ async function startFlow(cfg) {
     const free = fs.statfsSync(WORKDIR).bavail * fs.statfsSync(WORKDIR).bsize;
     log(`Free storage here: ${human(free)} (need > ${gateGb} GB)`);
     if (free <= gateGb * 1024 ** 3) throw new Error(`Not enough free storage: need more than ${gateGb} GB, have ${human(free)}. Free space, then retry.`);
+    if (free < 50 * 1024 ** 3 && !cfg.lowDisk) log(`Note: only ${human(free)} free. The full pre-installed build works best with 50+ GB — enable Low Storage Mode in Settings if the build later fails on space.`);
 
     // Tools + Rust toolchain (auto-install when enabled)
     await ensureBuildTools(cfg, { needCargo: true });

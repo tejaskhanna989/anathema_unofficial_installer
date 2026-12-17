@@ -85,6 +85,8 @@ jobs:
           - Patch source before KDK fetch/build (fixes retarget ordering / no pinned KDK).
           - Log failures to the black log box and prevent overlapping duplicate runs.
           - Add visible **Copy log** button in error dialogs and on the progress page.
+          - Fix rustup-vs-apt cargo precedence (apt cargo rejects `+toolchain`) and add rustup script fallback.
+          - Resume partial downloads (curl -C -) instead of restarting 16 GB downloads, and suppress curl progress-meter log spam.
 
           ### Notes
           - \"A Setup USB\" mode is **NEW/UNTESTED**.
