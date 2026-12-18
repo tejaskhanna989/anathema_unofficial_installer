@@ -87,6 +87,9 @@ jobs:
           - Add visible **Copy log** button in error dialogs and on the progress page.
           - Fix rustup-vs-apt cargo precedence (apt cargo rejects `+toolchain`) and add rustup script fallback.
           - Resume partial downloads (curl -C -) instead of restarting 16 GB downloads, and suppress curl progress-meter log spam.
+          - Pipeline step checkpoints: a disk-full or crash no longer redoes the exports/root/AOT/payload steps that already finished.
+          - On failure only the half-written cryptex of the running stage is removed; the extracted payload and finished stages are kept for resume.
+          - Delete dead intermediates earlier (exports.tmp, payload.tar, AOT outputs, m27aot build dir) to lower the step-81 peak.
 
           ### Notes
           - \"A Setup USB\" mode is **NEW/UNTESTED**.
