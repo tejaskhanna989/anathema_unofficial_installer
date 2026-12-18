@@ -221,7 +221,7 @@ async function runFlow() {
       await showModal({ title: 'Done', text: msg, okLabel: 'Done', cancelLabel: 'Close' });
       if ($('autocloseSw').checked) window.api.windowClose();
     } else {
-      appendLog('FAILED: ' + (res.error || 'Unknown error'));
+      // main.js already logged "FAILED: <error>" for this flow; don't print it twice.
       const retry = await showModal({ title: 'Setup failed', text: `${res.error || 'Unknown error'}\n\nRetry, or cancel?`, okLabel: 'Retry', cancelLabel: 'Cancel' });
       if (retry) { setRunning(false); return runFlow(); }
     }

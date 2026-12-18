@@ -37,6 +37,27 @@ if [ "${avail_gb:-0}" -lt ${MIN_FREE_GB:-100} ]; then
     exit 1
 fi
 
+# Per-step checkpoints: a disk-full or crash in one step must not redo the earlier ones.
+# A checkpoint only counts while its main output still exists, and the whole set is dropped
+# when the slim-app set changes. PIPE_REV is bumped whenever the pipeline itself changes.
+PIPE_REV=2
+CKPT=$WORK/.gui-done
+SIG=$(printf '%s|%s\n' "$PIPE_REV" "${SLIM_APPS:-}" | cksum | awk '{print $1":"$2}')
+if [ -f "$CKPT/signature" ] && [ "$(cat "$CKPT/signature")" != "$SIG" ]; then
+    echo "=== inputs changed: dropping step checkpoints"
+    rm -rf "$CKPT"
+fi
+mkdir -p "$CKPT"; echo "$SIG" > "$CKPT/signature"
+
+step() { # nn output command...
+    local nn=$1 chk=$2; shift 2
+    local m=$CKPT/step-$nn
+    if [ -f "$m" ] && [ -e "$chk" ]; then echo "=== step $nn: done before (checkpoint), skipping"; return 0; fi
+    rm -f "$m"
+    "$@"
+    : > "$m"
+}
+
 # bypass the preflight Tahoe check (00/20/50 accept this marker)
 if [ "$MODE" = "no-tahoe" ]; then
     mkdir -p "$WORK/tahoe"
@@ -62,13 +83,19 @@ fi
 
 # slim build (installer): remove selected apps before exports/root/aot ($SLIM_APPS space-separated app names)
 for app in ${SLIM_APPS:-}; do rm -rf "$WORK/root27/System/Applications/$app.app"; done
-echo "=== 20-exports-portable"; ./20-exports-portable.sh
-echo "=== 30-root-portable"; ./30-root-portable.sh
-echo "=== 40-aot-portable"; ./40-aot-portable.sh
-echo "=== 50-payload-portable"; ./50-payload-portable.sh
+echo "=== 20-exports-portable"; step 20 "$WORK/exports_all.txt" ./20-exports-portable.sh
+# exports.tmp is only read by step 20 itself; keeping it just costs disk.
+rm -rf "$WORK/exports.tmp"
+echo "=== 30-root-portable"; step 30 "$DEBDIR/$NAME.signed.tar" ./30-root-portable.sh
+echo "=== 40-aot-portable"; step 40 "$WORK/aot/list.tsv" ./40-aot-portable.sh
+echo "=== 50-payload-portable"; step 50 "$WORK/payload/apply.sh" ./50-payload-portable.sh
 
 # root27 is no longer needed after 50
 rm -rf "$WORK/root27"
+# 81 applies $WORK/payload (the directory), so payload.tar, the AOT outputs and the m27aot
+# build directory are dead weight during the 81 peak (tree + container + installer tars).
+rm -f "$WORK/payload.tar"
+rm -rf "$WORK/aot" "$WORK/aot-target"
 
 # Put the tree in tmpfs (needs ~32 GB /dev/shm) so it does not count against disk.
 avail_kb=$(df -k /dev/shm 2>/dev/null | awk 'NR==2{print $4}')
@@ -78,7 +105,12 @@ if [ "${avail_kb:-0}" -ge 33554432 ]; then
 else
     echo "WARNING: /dev/shm too small (~${avail_kb:-0} KB free); tree will use disk"
 fi
-echo "=== 81-install-host"; ./81-install-host.sh
+# A failed 81 leaves its tree behind and 81 refuses to run over it without FORCE=1.
+if [ -e "${TREE:-$WORK/tree273}" ] && [ ! -f "$CKPT/step-81" ]; then
+    echo "=== leftover tree from a failed 81: replacing it"
+    export FORCE=1
+fi
+echo "=== 81-install-host"; step 81 "$WORK/target_uuid" ./81-install-host.sh
 
 # delete the step-30 inputs and the payload (no longer needed)
 for f in "$DEBDIR"/*.inst.img "$DEBDIR"/*.overlay.tar "$DEBDIR"/*.signed.tar; do

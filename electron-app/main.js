@@ -87,6 +87,20 @@ print('ok')
   }
   log('Image verified: GPT + ESP FAT' + (expectApfs ? ' + APFS superblock (NXSB) present.' : '.'));
 }
+function pipelineFailureHint(work) {
+  const root = path.join(work, 'root27');
+  const stages = [['payload extraction', '.stage_payload'], ['Rosetta cryptex decode', '.stage_rosetta'], ['OS cryptex decode', '.stage_os']];
+  const done = stages.filter(([, m]) => fs.existsSync(path.join(root, m))).map(([n]) => n);
+  const next = stages.find(([, m]) => !fs.existsSync(path.join(root, m)));
+  let free = 0;
+  try { const st = fs.statfsSync(work); free = st.bavail * st.bsize; } catch {}
+  const parts = [`Completed stages kept in ${work}: ${done.length ? done.join(', ') : 'none'}.`];
+  if (next) parts.push(`It stopped during: ${next[0]}.`);
+  if (/no space left/i.test(lastError)) parts.push(`The disk is full (${human(free)} free right now). Free at least 20 GB and press Start again: the run resumes from the last completed stage instead of starting over.`);
+  else parts.push('Press Start again to resume from the last completed stage.');
+  return parts.join(' ');
+}
+
 function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
 function log(msg) {
   const s = String(msg);
@@ -772,15 +786,20 @@ async function startFlow(cfg) {
 
     // Pipeline from official source tree (wrapper copied in; bundled copy cannot resolve crates/ paths)
     let srcScript = path.join(src, 'tools/m27/r273/pipeline/min50gb.sh');
-    const bundled = resPath('tools', 'm27', 'r273', 'pipeline', 'min50gb.sh');
-    if (fs.existsSync(bundled)) { fs.copyFileSync(bundled, srcScript); log(`Copied pipeline wrapper into official source tree: ${srcScript}`); }
-    else if (!fs.existsSync(srcScript)) log(`Pipeline wrapper not bundled (${bundled}) and absent in source tree — pipeline will fail.`);
+    // Ship the bundled pipeline scripts (not just the wrapper): the fixed 05 carries the
+    // partial-cryptex cleanup, and stale downloaded sources must not undo it.
+    for (const f of ['min50gb.sh', '05-src-portable.sh']) {
+      const bundled = resPath('tools', 'm27', 'r273', 'pipeline', f);
+      const target = path.join(src, 'tools/m27/r273/pipeline', f);
+      if (fs.existsSync(bundled)) { fs.copyFileSync(bundled, target); log(`Copied pipeline script into official source tree: ${target}`); }
+      else if (!fs.existsSync(target)) log(`Pipeline script not bundled (${bundled}) and absent in source tree — pipeline may fail.`);
+    }
     progress(40, '40.0% — building userland…', 85);
     log('Building 39 GB macOS userland locally (pipeline, intermediates are deleted as it goes)…');
     const pipeCmd = fs.existsSync(srcScript) ? ['bash', srcScript, 'no-tahoe'] : ['bash', 'tools/m27/r273/pipeline/min50gb.sh', 'no-tahoe'];
     const pipeCwd = fs.existsSync(srcScript) ? src : path.join(__dirname, '..');
     const rc = await run(pipeCmd[0], pipeCmd.slice(1), { cwd: pipeCwd, env });
-    if (rc !== 0) throw new Error(`Building the userland failed (exit ${rc}). ${lastError}`);
+    if (rc !== 0) throw new Error(`Building the userland failed (exit ${rc}). ${pipelineFailureHint(work)}${lastError ? ` Last log line: ${lastError}` : ''}`);
 
     // Flash (or image-only)
     const container = findRecursive(path.join(work, 'deb'), (p) => p.endsWith('.container.img'));

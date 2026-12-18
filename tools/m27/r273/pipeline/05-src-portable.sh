@@ -22,6 +22,18 @@ IMG=AssetData/payloadv2/image_patches
 ROS=System/Volumes/Preboot/Cryptexes/Rosetta
 OSC=System/Volumes/Preboot/Cryptexes/OS
 META=$SRC_ROOT/.m27_meta.tsv
+# On failure keep the finished stages (the payload is the expensive one) and drop only the
+# half-written cryptex of the stage that was running: a disk-full then frees its partial
+# output immediately, and the next run still resumes from the last stage marker.
+cleanup_partial() {
+	local rc=$?
+	if [ "$rc" -ne 0 ]; then
+		[ -f "$SRC_ROOT/.stage_rosetta" ] || rm -rf "${SRC_ROOT:?}/$ROS"
+		[ -f "$SRC_ROOT/.stage_os" ] || rm -rf "${SRC_ROOT:?}/$OSC"
+	fi
+	exit "$rc"
+}
+trap cleanup_partial EXIT
 if [ -f "$SRC_ROOT/.done" ]; then log "src: up to date ($SRC_ROOT)"; exit 0; fi
 
 case "$M27_DMG" in
